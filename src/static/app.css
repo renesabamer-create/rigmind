@@ -664,10 +664,22 @@
                 padding-bottom: 64px;
                 overflow-x: hidden;
             }
-            header {
-                padding: 10px 12px;
-                gap: 10px;
-                margin-bottom: 10px;
+            header, header.top-sticky-header {
+                position: relative;
+                top: auto;
+                padding: 8px 10px;
+                gap: 8px;
+                margin-bottom: 8px;
+                border-radius: 8px;
+            }
+            .header-right {
+                width: 100%;
+                flex-wrap: wrap;
+                justify-content: space-between;
+                gap: 6px;
+            }
+            #btnLayoutMode {
+                display: none !important;
             }
             .logo-area {
                 width: 100%;
@@ -693,9 +705,16 @@
                 width: 100%;
                 max-width: 100% !important;
             }
-            #apiVaultContainer, #apiVaultContainer > div {
-                width: 100%;
-                flex-wrap: wrap;
+            #apiVaultContainer {
+                width: auto;
+                flex: 1 1 auto;
+                display: flex;
+                justify-content: flex-end;
+            }
+            #apiVaultPopover {
+                right: 0;
+                left: auto;
+                max-width: calc(100vw - 24px);
             }
             #apiVaultContainer .api-input {
                 flex: 1;
@@ -740,15 +759,35 @@
                 flex: 1 1 auto;
                 justify-content: center;
             }
-            textarea.editor-box {
+            .editor-highlight-wrap {
+                min-height: 220px;
+            }
+            .editor-backdrop,
+            .editor-highlight-wrap textarea.editor-box,
+            textarea.editor-box,
+            #box4EditorWrap textarea.english-box {
                 font-size: 16px;
+                line-height: 1.5;
                 min-height: 220px;
                 padding: 10px;
             }
-            .diff-view-box, .findings-list, .english-box {
+            .diff-view-box, .findings-list {
                 min-height: 200px;
                 max-height: 360px;
                 font-size: 0.85rem;
+            }
+            .no-api-actions {
+                width: 100%;
+                justify-content: flex-start;
+                flex-wrap: wrap;
+            }
+            .help-kbd-row {
+                flex-wrap: wrap;
+            }
+            .help-kbd-row span {
+                margin-left: 0;
+                width: 100%;
+                text-align: left;
             }
             .aligned-view-box {
                 overflow-x: auto;
@@ -773,17 +812,18 @@
                 right: 0;
                 bottom: 0;
                 z-index: 50;
-                background: #0E131A;
+                background: var(--surface-elevated);
                 border-top: 1px solid var(--border);
                 padding: 6px 8px;
+                box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.25);
             }
             .mobile-quick-nav a {
                 text-align: center;
                 text-decoration: none;
                 color: var(--cyan);
-                background: #121820;
+                background: var(--panel-bg);
                 border: 1px solid var(--border);
-                border-radius: 4px;
+                border-radius: 6px;
                 padding: 8px 4px;
                 font-family: var(--font-mono);
                 font-size: 0.72rem;
