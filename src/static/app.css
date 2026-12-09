@@ -232,7 +232,7 @@
         .brand-logo { width: 24px; height: 24px; flex-shrink: 0; border-radius: 6px; display: block; }
         .logo-title { font-family: var(--font-head); font-size: 1.0rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.1; }
         .logo-sub { display: none; }
-        .brand-rig { color: #F8FAFC; }
+        .brand-rig { color: var(--text-main); }
         .brand-mind { color: var(--amber); }
         .badge {
             font-family: var(--font-mono);
