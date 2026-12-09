@@ -349,3 +349,59 @@ def append_completion_markers(text: str, markers: Dict[int, List[str]]) -> str:
             continue
         lines[ln] = lines[ln].rstrip() + f" [completar: {', '.join(fields)}]"
     return "\n".join(lines)
+
+
+def extract_paragraph_blocks(text: str) -> List[Dict[str, Any]]:
+    """
+    Segmenta un texto SIN horas en bloques/párrafos independientes (para modo Fragmento / Nota libre).
+    Ignora líneas de encabezado (POZO:, FECHA:, etc.) y agrupa por líneas en blanco.
+    """
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    blocks: List[Dict[str, Any]] = []
+    cur_lines: List[str] = []
+    cur_start: Optional[int] = None
+    cur_end: int = 0
+
+    def _flush() -> None:
+        nonlocal cur_lines, cur_start, cur_end
+        if cur_lines and cur_start is not None:
+            idx = len(blocks) + 1
+            blocks.append({
+                "id": idx,
+                "from": "Nota",
+                "to": f"P{idx}",
+                "text": " ".join(cur_lines).strip(),
+                "line": cur_start + 1,
+                "line_end": cur_end,
+            })
+        cur_lines = []
+        cur_start = None
+
+    for i, raw in enumerate(lines):
+        line = raw.strip()
+        if not line:
+            _flush()
+            continue
+        tmp_meta: Dict[str, str] = {}
+        if _parse_header(line, tmp_meta):
+            continue
+        if cur_start is None:
+            cur_start = i
+        cur_lines.append(line)
+        cur_end = i
+    _flush()
+    return blocks
+
+
+def append_completion_markers_by_line(text: str, markers_by_line: Dict[int, List[str]]) -> str:
+    """Anexa '[completar: ...]' al final de líneas específicas (para modo fragmento sin horas)."""
+    if not markers_by_line:
+        return text
+    lines = text.replace("\r\n", "\n").split("\n")
+    for ln, fields in markers_by_line.items():
+        if not fields or ln < 0 or ln >= len(lines):
+            continue
+        if "[completar:" in lines[ln]:
+            continue
+        lines[ln] = lines[ln].rstrip() + f" [completar: {', '.join(fields)}]"
+    return "\n".join(lines)

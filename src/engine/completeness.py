@@ -219,10 +219,42 @@ OPS: Dict[str, Dict[str, Any]] = {
              "hint": "circulación en reversa", "standard": "IADC DOR"},
         ],
     },
+    "SLICKLINE": {
+        "label": "Slickline / Línea de acero",
+        "detect": [r"slick\s*line", r"l[ií]nea\s+de\s+acero", r"alambre\s+(?:de\s+)?0\.\d+",
+                   r"gauge\s*ring", r"anillo\s+calibrador", r"impresi[oó]n\s+de\s+plomo", r"\blib\b",
+                   r"bailer", r"achicador", r"pulling\s*tool", r"running\s*tool", r"shifting\s*tool",
+                   r"camisa\s+desliz", r"\bssd\b", r"stuffing\s*box", r"caja\s+prensa\s*estopa",
+                   r"rope\s*socket", r"martillo\s+(?:mec[aá]nico|hidr[aá]ulico)", r"\bjars?\b"],
+        "fields": [
+            {"key": "alambre", "label": "Calibre y tipo de alambre (ej. 0.125\" IPS / 316L)", "short": "alambre", "priority": "requerido",
+             "scope": "report",
+             "any": [r'0\.\d{3}\s*(?:"|in|pulg)?', r"alambre[^.\n]{0,30}(?:ips|316l?|incoloy|inox|acero)"],
+             "hint": 'alambre 0.125" acero al carbono (IPS)', "standard": "API Spec 9A"},
+            {"key": "prueba_alambre", "label": "Prueba o inspección de alambre (pull / wrap / torsion / corte)", "short": "prueba alambre", "priority": "recomendado",
+             "scope": "report",
+             "any": [r"(?:pull|wrap|torsion|doblado|enrollado)\s*test", r"prueba\s+(?:de\s+)?alambre", r"corte\s+de\s+(?:alambre|punta)"],
+             "hint": "wrap test y pull test de rope socket OK", "standard": "API Spec 9A / práctica Slickline"},
+            {"key": "herramienta", "label": "Sarta / herramienta de fondo (OD)", "short": "herramienta", "priority": "requerido",
+             "any": [r"gauge\s*ring", r"anillo", r"\blib\b", r"bailer", r"pulling\s*tool", r"running\s*tool",
+                     r"shifting\s*tool", r"blind\s*box", r"tap[oó]n", r"camisa", r"\bssd\b", r"herramienta"],
+             "hint": 'sarta con rope socket, stem, jars y gauge ring 2.25"', "standard": "IADC DOR"},
+            {"key": "pce", "label": "Prueba de PCE / lubricador / stuffing box (psi x min)", "short": "prueba PCE", "priority": "requerido",
+             "scope": "report",
+             "any": [r"(?:pce|lubricador|stuffing\s*box|preventor)[^.\n]{0,60}\d{3,5}\s*psi[^.\n]{0,30}\d+\s*min"],
+             "hint": "lubricador y stuffing box probados 300 psi x 5 min y 3500 psi x 15 min", "standard": "API 53 / práctica PCE"},
+            {"key": "cota", "label": "Profundidad objetivo (ft)", "short": "cota", "priority": "requerido",
+             "any": [r"\d{3,5}(?:\.\d+)?\s*ft"],
+             "hint": "hasta 5720 ft", "standard": "IADC DOR"},
+            {"key": "tension", "label": "Tensión máxima / peso de sarta (lb)", "short": "tensión", "priority": "recomendado",
+             "any": [r"tensi[oó]n[^.\n]{0,40}\d+\s*(?:lb|lbs)", r"\d+\s*lbs?\s+de\s+tensi[oó]n", r"peso[^.\n]{0,30}\d+\s*lbs?"],
+             "hint": "peso sarta 180 lb, tensión máx 950 lb", "standard": "Límite de trabajo (≤ 60% MBL)"},
+        ],
+    },
     "WIRELINE": {
-        "label": "Wireline / Slickline / Cañoneo",
-        "detect": [r"wireline", r"slickline", r"ca[ñn][oó]n", r"dispar[oó]", r"\bccl\b", r"lubricador",
-                   r"registro\s+(?:cbl|vdl|plt|usit)", r"l[ií]nea\s+de\s+acero"],
+        "label": "Wireline / Cañoneo / Registros",
+        "detect": [r"wireline", r"ca[ñn][oó]n", r"dispar[oó]", r"\bccl\b", r"lubricador",
+                   r"registro\s+(?:cbl|vdl|plt|usit)"],
         "fields": [
             {"key": "herramienta", "label": "Herramienta / cañón utilizado", "short": "herramienta", "priority": "requerido",
              "any": [r"ca[ñn][oó]n[^.\n]{0,30}\d", r"herramienta[^.\n]{0,30}", r"registro[^.\n]{0,30}"],
@@ -462,14 +494,46 @@ def _field_status(text: str, f: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
 
 # Precedencia cuando un evento menciona varias cosas: manda la maniobra principal
 OP_ORDER = ["HMBP", "CEMENT_PLUG", "BOP_TEST", "FISHING", "MILLING", "STIMULATION",
-            "COILED_TUBING", "SWABBING", "WIRELINE", "RIG_MOVE", "ESP",
+            "COILED_TUBING", "SWABBING", "SLICKLINE", "WIRELINE", "RIG_MOVE", "ESP",
             "POOH", "RIH", "WELLHEAD", "CIRCULATION", "NPT", "SAFETY"]
 
 
 def detect_ops(text: str) -> List[str]:
-    """Operaciones detectadas, ordenadas por precedencia (la primera es la principal)."""
-    found = [op for op, spec in OPS.items() if any(p.search(text) for p in spec["_detect"])]
-    return sorted(found, key=lambda o: OP_ORDER.index(o) if o in OP_ORDER else 99)
+    """
+    Clasificador multi-disciplina por puntaje contextual (no solo lista fija).
+    Evita que Slickline caiga en Wireline/Fishing/BOP cuando comparte palabras clave.
+    """
+    t = text or ""
+    scores: Dict[str, float] = {}
+    for op, spec in OPS.items():
+        hits = sum(1 for p in spec["_detect"] if p.search(t))
+        if hits > 0:
+            order_bonus = (len(OP_ORDER) - (OP_ORDER.index(op) if op in OP_ORDER else 99)) * 0.1
+            scores[op] = hits * 10.0 + order_bonus
+
+    if not scores:
+        return []
+
+    if "SLICKLINE" in scores:
+        sl_strong = len(re.findall(
+            r"slick\s*line|l[ií]nea\s+de\s+acero|alambre\s+(?:de\s+)?0\.\d+|pulling\s*tool|shifting\s*tool|"
+            r"rope\s*socket|stuffing\s*box|martin\s*decker|gauge\s*ring|\blib\b|bailer|spa[mn]g?\s*jar",
+            t, re.IGNORECASE,
+        ))
+        if sl_strong:
+            scores["SLICKLINE"] += 20.0 + sl_strong * 5.0
+            if "FISHING" in scores and not re.search(r"\b(?:overshot|spear|washpipe|klb)\b", t, re.IGNORECASE):
+                scores["FISHING"] -= 25.0
+            if "BOP_TEST" in scores and not re.search(r"\b(?:anular|koomey|choke\s+manifold|pipe\s*rams?)\b", t, re.IGNORECASE):
+                scores["BOP_TEST"] -= 25.0
+            if "WIRELINE" in scores and not re.search(r"ca[ñn][oó]n|dispar[oó]|\bccl\b|registro\s+(?:cbl|vdl|plt|usit)", t, re.IGNORECASE):
+                scores["WIRELINE"] -= 25.0
+
+    if "SAFETY" in scores and re.search(r"\b(?:charla|pjsm|reuni[oó]n\s+de\s+seguridad)\b", t, re.IGNORECASE):
+        if not re.search(r"\b\d+\s*(?:psi|bbl|bpm|klb|sx)\b", t, re.IGNORECASE):
+            scores["SAFETY"] += 20.0
+
+    return sorted(scores.keys(), key=lambda o: scores[o], reverse=True)
 
 
 def _fields_for(op: str, text: str) -> List[Dict[str, Any]]:
@@ -482,16 +546,20 @@ def _fields_for(op: str, text: str) -> List[Dict[str, Any]]:
     return spec["fields"]
 
 
-def check_event(text: str, report_text: str = "") -> List[Dict[str, Any]]:
+def check_event(text: str, report_text: str = "", discipline_override: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     Evalúa la operación PRINCIPAL del evento (una por línea, como se reporta en campo).
     Los campos con scope='report' se buscan en todo el reporte (ej. especificación
     del tubular, que se declara una vez y no en cada línea).
     """
     ops = detect_ops(text)
-    if not ops:
+    if discipline_override and discipline_override in OPS:
+        op = discipline_override
+        ops = [op] + [o for o in ops if o != op]
+    elif not ops:
         return []
-    op = ops[0]
+    else:
+        op = ops[0]
     fields = _fields_for(op, text)
     ok_fields, missing = [], []
     for f in fields:
@@ -542,7 +610,9 @@ def report_level_check(text: str, meta: Dict[str, str],
 
 def evaluate(events_and_text: List[Dict[str, Any]], raw_text: str,
              meta: Dict[str, str],
-             well_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             well_state: Optional[Dict[str, Any]] = None,
+             fragment_mode: bool = False,
+             discipline_override: Optional[str] = None) -> Dict[str, Any]:
     """
     events_and_text: [{"id":1,"from":"07:00","to":"08:00","text":"...","line":1}]
     Devuelve completitud por evento/operación + faltantes consolidados.
@@ -550,7 +620,7 @@ def evaluate(events_and_text: List[Dict[str, Any]], raw_text: str,
     # 1) Detectar la operación principal de cada evento (en orden cronológico)
     seq: List[Dict[str, Any]] = []
     for ev in events_and_text:
-        checks = check_event(ev["text"], raw_text)
+        checks = check_event(ev["text"], raw_text, discipline_override=discipline_override)
         if not checks:
             continue
         c = checks[0]
@@ -619,10 +689,15 @@ def evaluate(events_and_text: List[Dict[str, Any]], raw_text: str,
     op_total = sum(c["points_total"] for c in by_op)
     op_earned = sum(c["points_earned"] for c in by_op)
 
-    rl = report_level_check(raw_text, meta, well_state=well_state)
-    # La completitud global pesa 70% operaciones y 30% encabezado
-    op_score = round(100 * op_earned / op_total) if op_total else 100
-    score = round(0.7 * op_score + 0.3 * rl["score"]) if by_op else rl["score"]
+    if fragment_mode:
+        rl = {"score": 100, "ok": [], "missing": []}
+        op_score = round(100 * op_earned / op_total) if op_total else 0
+        score = op_score if by_op else 0
+    else:
+        rl = report_level_check(raw_text, meta, well_state=well_state)
+        # La completitud global pesa 70% operaciones y 30% encabezado
+        op_score = round(100 * op_earned / op_total) if op_total else 100
+        score = round(0.7 * op_score + 0.3 * rl["score"]) if by_op else rl["score"]
 
     if score >= 85:
         level = "Completo"

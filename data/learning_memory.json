@@ -25,5 +25,14 @@
     "spanish_exemplar": "Asentó Hydro-Mechanical Bridge Plug (HMBP) de 7\" @ 5,720 ft MD. Lanzó esfera de 1.25\". Presurizó en escalones: 500 psi / 2 min, 1000 psi / 2 min, 1500 psi / 2 min, 2500 psi / 2 min, cortó pin a 3,200 psi con caída a 0 psi. Verificó anclaje con 40 klb de sobretensión (86 klb totales) x 5 min. Bajó sarta y aplicó 7 klb de compresión. Liberó herramienta con 10 vueltas a la derecha bajo 48 klb de tensión. Probó integridad del tapón con 500 psi x 15 min con bomba de cementación (OK).",
     "english_iadc": "Set 7\" Hydro-Mechanical Bridge Plug (HMBP) @ 5,720 ft MD. Dropped 1.25\" ball. Stepped pressure: 500 psi / 2 min, 1000 psi / 2 min, 1500 psi / 2 min, 2500 psi / 2 min, sheared ball seat @ 3,200 psi w/ pressure drop to 0 psi. Verified anchor w/ 40 klb overpull (86 klb total tension) x 5 min. Slacked off 7 klb on plug. Released setting tool w/ 10 RH turns under 48 klb tension. Pressure tested HMBP to 500 psi x 15 min w/ cementing unit (OK).",
     "learning_tip": "Documentar los escalones de presión, la presión de corte, la sobretensión de prueba (overpull) y la rotación de liberación a la derecha."
+  },
+  {
+    "id": "gold-004",
+    "category": "slickline",
+    "operation": "Slickline PCE Rig-Up & Jet Pump / Memory Gauge Run",
+    "maturity_level": "Elite (100%)",
+    "spanish_exemplar": "Armó unidad de Slickline con alambre 0.125\" IPS. Cortó 5 ft de cable, realizó torsion test (19 giros OK) y armó nudo en rope socket. Armó lubricadores 5K de 40 ft (> sarta BHA de 26.6 ft), single BOP y stuffing box. Verificó válvulas de árbol cerradas y probó PCE en baja 300 psi x 5 min y alta 3,000 psi x 10 min (0 psi caída). Bajó sarta con pulling tool SB 2-1/2\", spang/hydraulic jars y bomba jet 2.81\" + sensores de fondo P&T hasta 11,981 ft MD a máx 120 ft/min. Sentó bomba jet cizallando pin (pérdida de peso 120 lb en Martin Decker, tensión máx 1,100 lb). POOH hasta superficie con parada de seguridad de 3 min @ 300 ft.",
+    "english_iadc": "Rigged up Slickline unit w/ 0.125\" IPS wire. Cut 5 ft wire, performed torsion test (19 turns OK), and tied rope socket knot. Rigged up 40 ft 5K lubricators (> 26.6 ft BHA), single wireline BOP, and stuffing box. Confirmed tree valves closed and pressure tested PCE low 300 psi x 5 min and high 3,000 psi x 10 min (0 psi bleed-off). RIH w/ 2-1/2\" SB pulling tool, spang/hydraulic jars, and 2.81\" jet pump + downhole P&T memory gauges to 11,981 ft MD @ max 120 ft/min. Seated jet pump shearing pin (120 lb weight loss on Martin Decker, max tension 1,100 lb). POOH to surface w/ 3 min safety stop @ 300 ft.",
+    "learning_tip": "Incluir calibre/material de alambre, prueba/corte de cable, longitud de lubricadores vs BHA, prueba PCE baja+alta, pesos en Martin Decker y velocidades controladas."
   }
 ]

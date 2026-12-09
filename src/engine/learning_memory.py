@@ -22,12 +22,32 @@ def load_memory() -> List[Dict[str, Any]]:
 def save_to_memory(exemplar: Dict[str, Any]) -> bool:
     memory = load_memory()
     exemplar = dict(exemplar)
-    exemplar["id"] = f"gold-{len(memory) + 1:03d}"
+    existing_nums = []
+    for m in memory:
+        mid = str(m.get("id") or "")
+        if mid.startswith("gold-") and mid[5:].isdigit():
+            existing_nums.append(int(mid[5:]))
+    next_num = max(existing_nums, default=len(memory)) + 1
+    exemplar["id"] = f"gold-{next_num:03d}"
     memory.append(exemplar)
     try:
         os.makedirs(os.path.dirname(MEMORY_FILE), exist_ok=True)
         with open(MEMORY_FILE, "w", encoding="utf-8") as f:
             json.dump(memory, f, indent=2, ensure_ascii=False)
+        return True
+    except Exception:
+        return False
+
+
+def delete_from_memory(item_id: str) -> bool:
+    memory = load_memory()
+    new_memory = [m for m in memory if str(m.get("id") or "") != str(item_id)]
+    if len(new_memory) == len(memory):
+        return False
+    try:
+        os.makedirs(os.path.dirname(MEMORY_FILE), exist_ok=True)
+        with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+            json.dump(new_memory, f, indent=2, ensure_ascii=False)
         return True
     except Exception:
         return False

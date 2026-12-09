@@ -204,3 +204,124 @@ def test_learning_memory_selects_relevant():
     exs = select_relevant_examples("Asentó bridge plug HMBP 7 pulgadas a 5720 ft con 3200 psi", limit=2)
     assert isinstance(exs, list)
     assert len(exs) >= 1
+
+
+def test_block_depth_continuity_flags_jump_and_direction():
+    txt = (
+        "08:00 - 10:00: RIH BHA No. 1 desde 5000 ft hasta 5720 ft.\n"
+        "10:00 - 12:00: POOH sarta desde 3200 ft hasta 4500 ft.\n"
+    )
+    res = run_audit(txt, period_start="08:00", period_end="12:00", use_ai=False)
+    badges = [f["badge"] for f in res["agent_findings"]]
+    assert any("SALTO DE PROFUNDIDAD ENTRE BLOQUES" in b for b in badges)
+    assert any("DIRECCIÓN DE VIAJE INCONSISTENTE (POOH)" in b for b in badges)
+
+
+def test_block_depth_continuity_passes_coherent_trips():
+    txt = (
+        "08:00 - 10:00: RIH BHA No. 1 desde 5000 ft hasta 5720 ft.\n"
+        "10:00 - 12:00: POOH sarta desde 5720 ft hasta 4900 ft.\n"
+    )
+    res = run_audit(txt, period_start="08:00", period_end="12:00", use_ai=False)
+    badges = [f["badge"] for f in res["agent_findings"]]
+    assert not any("SALTO DE PROFUNDIDAD" in b for b in badges)
+    assert not any("DIRECCIÓN DE VIAJE" in b for b in badges)
+
+
+def test_normalize_dates_and_times_en():
+    from src.engine.translator import normalize_dates_and_times_en
+    raw = "Rig released on 04/12/2026 at 14:30 h; handover 05 de enero de 2026 @ 07:00 horas; 24-Dic-2026."
+    norm = normalize_dates_and_times_en(raw)
+    assert "04-Dec-2026" in norm
+    assert "05-Jan-2026" in norm
+    assert "24-Dec-2026" in norm
+    assert "14:30 hrs" in norm
+    assert "07:00 hrs" in norm
+
+
+def test_slickline_detection_does_not_require_detonation():
+    txt = (
+        "POZO: Yopo-1\nFECHA: 05-Dec-2026\n"
+        '07:00 - 09:00: Armó lubricador y stuffing box, probó PCE en baja 300 psi x 5 min y alta 3500 psi x 15 min, 0 psi caída. '
+        'Realizó wrap test y pull test al alambre 0.125" IPS. Bajó sarta con gauge ring 2.25" hasta 5700 ft, tensión máx 950 lb.\n'
+    )
+    res = run_audit(txt, period_start="07:00", period_end="09:00", use_ai=False)
+    assert "SLICKLINE" in res["completeness"]["ops_detected"]
+    missing_keys = {m["key"] for m in res["completeness"]["missing_required"]}
+    assert "detonacion" not in missing_keys
+    assert any("TENSIÓN DE ALAMBRE EN RANGO SEGURO" in f["badge"] for f in res["agent_findings"])
+
+
+def test_slickline_wire_overload_and_jarring_flagged():
+    txt = (
+        "POZO: Yopo-1\nFECHA: 05-Dec-2026\n"
+        '08:00 - 10:00: Slickline alambre 0.125" IPS con pulling tool hasta 5500 ft, martilló por 30 min, tensión máx 3200 lb.\n'
+    )
+    res = run_audit(txt, period_start="08:00", period_end="10:00", use_ai=False)
+    badges = [f["badge"] for f in res["agent_findings"]]
+    assert any("TENSIÓN EXCEDE RUPTURA DEL ALAMBRE" in b for b in badges)
+    assert any("MARTILLEO EN SLICKLINE" in b for b in badges)
+
+
+def test_slickline_lubricator_shorter_than_bha_flagged():
+    txt = (
+        "POZO: Coralillo-1\nFECHA: 05-Dec-2026\n"
+        '07:00 - 09:00: Armó lubricador de 20 ft, sarta BHA longitud: 26.6 ft, alambre 0.125" EIPS, tensión máx 1800 lb.\n'
+    )
+    res = run_audit(txt, period_start="07:00", period_end="09:00", use_ai=False)
+    badges = [f["badge"] for f in res["agent_findings"]]
+    assert any("LUBRICADOR MÁS CORTO QUE LA SARTA" in b for b in badges)
+    assert any("TENSIÓN DE ALAMBRE EN RANGO SEGURO" in b for b in badges)
+
+
+def test_fragment_mode_without_hours_and_isolated_well():
+    txt = (
+        'Realizó pesca de bomba jet con pulling tool SB 2-1/2" en sarta de slickline con alambre 0.125" IPS '
+        'y probó BOP de slickline a 3000 psi hasta 11981 ft.'
+    )
+    res = run_audit(txt, well_name="Aislado", use_ai=False, use_well_state=True)
+    assert res["mode"] == "fragment"
+    assert res["detected_discipline"]["code"] == "SLICKLINE"
+    assert "SLICKLINE" in res["completeness"]["ops_detected"]
+    badges = [f["badge"] for f in res["agent_findings"]]
+    assert not any("SIN EVENTOS" in b or "HUECO" in b or "PBTD" in b for b in badges)
+    assert "[completar:" in res["corrected_spanish"]
+
+
+def test_discipline_override_and_playbooks():
+    from src.engine.disciplines import get_discipline_profile, list_selectable_disciplines
+    assert len(list_selectable_disciplines()) >= 10
+    prof = get_discipline_profile("SLICKLINE")
+    assert "API Spec 9A" in prof["auditor_playbook"]
+
+    txt = "Corrió herramienta hasta 5000 ft con lubricador."
+    res = run_audit(txt, well_name="Aislado", use_ai=False, discipline_override="WIRELINE")
+    assert res["detected_discipline"]["code"] == "WIRELINE"
+    assert "WIRELINE" in res["completeness"]["ops_detected"]
+
+
+def test_single_paragraph_audit_with_context_hint():
+    para = '09:30 - 11:00: Sentó HMBP 7" @ 5720 ft, presurizó a 3200 psi, verificó anclaje 40 klb x 5 min.'
+    res = run_audit(
+        para,
+        period_start="07:00",
+        period_end="24:00",
+        well_name="Yopo-1",
+        use_ai=False,
+        context_hint="POZO: Yopo-1 | FLUIDO: 9.2 ppg KCl",
+    )
+    assert "HMBP" in res["completeness"]["ops_detected"]
+    assert "9.2 ppg KCl" not in res["corrected_spanish"]
+    assert "5720 ft" in res["corrected_spanish"]
+
+
+def test_translation_paragraph_spacing():
+    from src.engine.translator import translate_to_iadc_english
+
+    txt = (
+        "06:00 - 06:30: Realizó charla preoperacional y de seguridad.\n"
+        "06:30 - 08:00: Probó lubricador de slickline a 3000 psi x 10 min OK."
+    )
+    en, src, qaqc = translate_to_iadc_english(txt, well_name="Yopo-1", force_offline=True)
+    assert "\n\n06:30 - 08:00:" in en
+

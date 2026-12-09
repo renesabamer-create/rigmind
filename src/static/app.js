@@ -3,9 +3,24 @@
 
 window.latestAuditData = null;
 let isDiffMode = false;
+let isBlocksMode = false;
 let isAlignedMode = false;
+let translatedSpanishSnapshot = {};
+let latestEnglishFlaggedTokens = [];
 let inMemoryApiKey = '';
 let inMemoryProvider = 'auto';
+let activeReportId = null;
+let box2Dirty = false;
+let lastAiFindings = [];
+let lastAiTips = [];
+let checklistState = {};
+let checklistBaselineItems = [];
+let checklistFilter = 'all';
+
+const TABS_STORAGE_KEY = 'rigmind_tabs_v1';
+let workspaceTabs = [];
+let activeTabId = null;
+let _restoringTab = false;
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,6 +29,134 @@ function el(tag, className, text) {
   if (className) n.className = className;
   if (text !== undefined && text !== null) n.textContent = String(text);
   return n;
+}
+
+function showToast(msg, type) {
+  const box = $('toastContainer');
+  const txt = String(msg || '');
+  if (!box) return;
+  let kind = type || 'info';
+  if (!type) {
+    if (/^(❌|Error)/i.test(txt)) kind = 'error';
+    else if (/^(✅|⭐)/.test(txt)) kind = 'success';
+    else if (/^(⚠️|No |Primero|Pegue|Necesita|Procese|Debe)/i.test(txt)) kind = 'warning';
+  }
+  const item = el('div', 'toast-item toast-' + kind, txt);
+  box.appendChild(item);
+  setTimeout(() => {
+    item.style.opacity = '0';
+    item.style.transition = 'opacity 0.25s';
+    setTimeout(() => item.remove(), 260);
+  }, 3800);
+}
+
+const LAYOUT_MODES = [
+  { key: 'horizontal', label: '↔️ Horizontal', cls: 'layout-horizontal' },
+  { key: 'grid', label: '⊞ 2×2', cls: '' },
+  { key: 'review', label: '⚡ Revisión (2+3)', cls: 'layout-review' },
+  { key: 'translate', label: '🇬🇧 Traducción (2+4)', cls: 'layout-translate' },
+];
+let currentLayoutMode = 'horizontal';
+
+function applyLayoutMode(modeKey) {
+  const found = LAYOUT_MODES.find((m) => m.key === modeKey) || LAYOUT_MODES[0];
+  currentLayoutMode = found.key;
+  document.body.classList.remove('layout-horizontal', 'layout-review', 'layout-translate');
+  if (found.cls) document.body.classList.add(found.cls);
+  if (found.key !== 'horizontal') {
+    document.querySelectorAll('.grid-4box .card.is-collapsed').forEach((c) => c.classList.remove('is-collapsed'));
+  }
+  const btn = $('btnLayoutMode');
+  if (btn) btn.innerText = found.label;
+  try { localStorage.setItem('rigmind_layout_mode', found.key); } catch (e) {}
+}
+
+function toggleBoxCollapse(cardId, e) {
+  if (e) e.stopPropagation();
+  if (currentLayoutMode !== 'horizontal') return;
+  const card = $(cardId);
+  if (!card) return;
+  card.classList.toggle('is-collapsed');
+  const btn = card.querySelector('.btn-collapse-box');
+  if (btn) btn.title = card.classList.contains('is-collapsed') ? 'Expandir caja' : 'Colapsar caja';
+}
+
+function focusHorizontalPair(pair) {
+  if (currentLayoutMode !== 'horizontal') applyLayoutMode('horizontal');
+  const grid = document.querySelector('.grid-4box');
+  const cards = ['box1Card', 'box2Card', 'box3Card', 'box4Card'].map((id) => $(id));
+  cards.forEach((c) => c && c.classList.remove('is-collapsed'));
+
+  if (pair === '2-4') {
+    if ($('box1Card')) $('box1Card').classList.add('is-collapsed');
+    if ($('box3Card')) $('box3Card').classList.add('is-collapsed');
+  }
+
+  document.querySelectorAll('.h-pair-btn').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-pair') === pair);
+  });
+
+  if (grid) {
+    const targetId = pair === '1-2' || pair === 'all' ? 'box1Card' : 'box2Card';
+    const targetEl = $(targetId);
+    if (targetEl) {
+      grid.scrollTo({ left: Math.max(0, targetEl.offsetLeft - grid.offsetLeft), behavior: 'smooth' });
+    }
+  }
+}
+
+function cycleLayoutMode() {
+  const idx = LAYOUT_MODES.findIndex((m) => m.key === currentLayoutMode);
+  const next = LAYOUT_MODES[(idx + 1) % LAYOUT_MODES.length];
+  applyLayoutMode(next.key);
+}
+
+function closeDropdowns() {
+  document.querySelectorAll('.dropdown-menu.open').forEach((m) => m.classList.remove('open'));
+  const pop = $('apiVaultPopover');
+  if (pop) pop.classList.remove('open');
+}
+
+function toggleDropdown(menuId, e) {
+  if (e) e.stopPropagation();
+  const elMenu = $(menuId);
+  const wasOpen = elMenu && elMenu.classList.contains('open');
+  closeDropdowns();
+  if (elMenu && !wasOpen) elMenu.classList.add('open');
+}
+
+function toggleTipsDrawer() {
+  const list = $('tipsListContainer');
+  const btn = $('btnToggleTips');
+  if (!list || !btn) return;
+  const open = list.style.display !== 'none';
+  list.style.display = open ? 'none' : 'flex';
+  const count = list.children.length;
+  btn.innerText = '💡 Consejos (' + count + ') ' + (open ? '▾' : '▴');
+}
+
+function _armConfirmButton(btn, confirmLabel, onConfirmed) {
+  if (!btn) {
+    onConfirmed();
+    return;
+  }
+  if (btn.dataset.confirming === '1') {
+    if (btn._confirmTimer) clearTimeout(btn._confirmTimer);
+    btn.dataset.confirming = '';
+    btn.classList.remove('chk-act-confirming');
+    if (btn.dataset.origText) btn.innerText = btn.dataset.origText;
+    onConfirmed();
+    return;
+  }
+  btn.dataset.origText = btn.innerText;
+  btn.dataset.confirming = '1';
+  btn.classList.add('chk-act-confirming');
+  btn.innerText = confirmLabel;
+  btn._confirmTimer = setTimeout(() => {
+    btn.dataset.confirming = '';
+    btn.classList.remove('chk-act-confirming');
+    if (btn.dataset.origText) btn.innerText = btn.dataset.origText;
+  }, 3500);
 }
 
 /* ------------------------------------------------------------------ */
@@ -73,6 +216,12 @@ const PROVIDER_LABEL = {
   auto: '🤖 Auto',
 };
 
+function toggleVaultPopover(e) {
+  if (e) e.stopPropagation();
+  const pop = $('apiVaultPopover');
+  if (pop) pop.classList.toggle('open');
+}
+
 function renderApiVault() {
   const container = $('apiVaultContainer');
   const rigBadge = $('rigStatusBadge');
@@ -87,10 +236,11 @@ function renderApiVault() {
       rigBadge.innerText = label + ' conectado';
     }
     container.innerHTML =
-      '<div style="display:inline-flex; align-items:center; gap:8px; background:rgba(16,185,129,.12); border:1px solid rgba(16,185,129,.5); padding:4px 10px; border-radius:4px;" title="Clave guardada en este equipo y en el servidor local.">' +
-      '<span style="font-size:.75rem;color:#34D399;font-weight:600;">🔒 ' + label + ' (******)</span>' +
+      '<button type="button" class="vault-pill vault-ok" onclick="toggleVaultPopover(event)" title="Clave guardada en este equipo y servidor local.">🔒 ' + label + ' ▾</button>' +
+      '<div id="apiVaultPopover" class="vault-popover" onclick="event.stopPropagation()">' +
+      '<span style="font-size:.72rem;color:#34D399;font-weight:600;">' + label + ' (******)</span>' +
       '<button type="button" class="btn-vault-action" onclick="testApiKeyClient()" title="Probar conexión">🧪 Probar</button>' +
-      '<button type="button" class="btn-vault-action" onclick="changeApiKey()" title="Cambiar clave">⚙️ Cambiar</button>' +
+      '<button type="button" class="btn-vault-action" id="btnChangeApiKey" onclick="changeApiKey(this)" title="Cambiar clave">⚙️ Cambiar</button>' +
       '</div>';
   } else {
     if (rigBadge) {
@@ -98,7 +248,8 @@ function renderApiVault() {
       rigBadge.innerText = 'Reglas locales (sin IA)';
     }
     container.innerHTML =
-      '<div style="display:inline-flex;align-items:center;gap:6px;background:#0E131A;border:1px solid var(--border);padding:3px 8px;border-radius:4px;">' +
+      '<button type="button" class="vault-pill vault-warn" onclick="toggleVaultPopover(event)" title="Configure su clave de IA para auditar y traducir">🔑 Conectar IA ▾</button>' +
+      '<div id="apiVaultPopover" class="vault-popover" onclick="event.stopPropagation()">' +
       '<select id="providerSelect" class="meta-input" style="padding:2px 4px;font-size:.75rem;background:#080B0F;border:1px solid #232E3E;color:var(--text-main);border-radius:3px;">' +
       '<option value="auto">🤖 Auto-Detectar</option>' +
       '<option value="deepseek">🐳 DeepSeek (V3 / R1)</option>' +
@@ -107,7 +258,7 @@ function renderApiVault() {
       '<option value="groq">⚡ Groq (Llama 3.3)</option>' +
       '<option value="gemini">🔵 Google Gemini</option>' +
       '</select>' +
-      '<input type="password" id="secureApiKeyInput" class="api-input" placeholder="Pegar API Key..." autocomplete="off" spellcheck="false" style="width:140px;letter-spacing:1px;">' +
+      '<input type="password" id="secureApiKeyInput" class="api-input" placeholder="Pegar API Key..." autocomplete="off" spellcheck="false" onkeydown="if(event.key===\'Enter\') saveApiKeyClient()" style="width:140px;letter-spacing:1px;">' +
       '<button type="button" class="btn-vault-save" onclick="saveApiKeyClient()" title="Probar y guardar">💾</button>' +
       '</div>';
   }
@@ -119,7 +270,7 @@ async function saveApiKeyClient() {
   if (!input) return;
   const key = input.value.trim();
   if (!key) {
-    alert('Pegue la clave de API antes de guardar.');
+    showToast('Pegue la clave de API antes de guardar.');
     return;
   }
   let provider = provSelect ? provSelect.value : 'auto';
@@ -133,11 +284,11 @@ async function saveApiKeyClient() {
     });
     const data = await res.json();
     if (!data.success) {
-      alert('❌ No se pudo conectar con ' + provider.toUpperCase() + ':\n\n' + (data.error || 'Error desconocido'));
+      showToast('❌ No se pudo conectar con ' + provider.toUpperCase() + ':\n\n' + (data.error || 'Error desconocido'));
       return;
     }
   } catch (err) {
-    alert('No se pudo probar la clave: ' + err.message);
+    showToast('No se pudo probar la clave: ' + err.message);
     return;
   }
 
@@ -150,13 +301,13 @@ async function saveApiKeyClient() {
       body: JSON.stringify({ api_key: key, provider: provider }),
     });
   } catch (e) {}
-  alert('✅ Clave verificada y guardada. Ya puede auditar y traducir con IA.');
+  showToast('✅ Clave verificada y guardada. Ya puede auditar y traducir con IA.');
 }
 
 async function testApiKeyClient() {
   const key = getClientApiKey();
   if (!key) {
-    alert('No hay clave configurada.');
+    showToast('No hay clave configurada.');
     return;
   }
   const badge = $('rigStatusBadge');
@@ -175,24 +326,26 @@ async function testApiKeyClient() {
         badge.className = 'badge badge-emerald';
         badge.innerText = '🟢 ' + data.provider.toUpperCase() + ' (' + ms + ' ms)';
       }
-      alert('✅ Conexión activa con ' + data.provider.toUpperCase() + '\nModelo: ' + data.model + '\nLatencia: ' + ms + ' ms');
+      showToast('✅ Conexión activa con ' + data.provider.toUpperCase() + '\nModelo: ' + data.model + '\nLatencia: ' + ms + ' ms');
     } else {
       if (badge) {
         badge.className = 'badge badge-crimson';
         badge.innerText = '🔴 Error de conexión';
       }
-      alert('❌ ' + (data.error || 'No se pudo conectar.'));
+      showToast('❌ ' + (data.error || 'No se pudo conectar.'));
     }
   } catch (err) {
-    alert('Error de red: ' + err.message);
+    showToast('Error de red: ' + err.message);
   }
 }
 
-function changeApiKey() {
-  if (!confirm('¿Cambiar o borrar la clave de IA de este equipo?')) return;
-  clearClientApiKey();
-  fetch('/api/config/api-key', { method: 'DELETE' }).catch(() => {});
-  renderApiVault();
+function changeApiKey(btn) {
+  const targetBtn = btn || $('btnChangeApiKey');
+  _armConfirmButton(targetBtn, '¿Borrar clave?', () => {
+    clearClientApiKey();
+    fetch('/api/config/api-key', { method: 'DELETE' }).catch(() => {});
+    renderApiVault();
+  });
 }
 
 async function syncApiStatusFromServer() {
@@ -201,39 +354,1145 @@ async function syncApiStatusFromServer() {
     const res = await fetch('/api/config/api-key-status');
     const d = await res.json();
     if (d.has_key) {
+      const prov = d.provider || 'ia';
+      const label = PROVIDER_LABEL[prov] || prov.toUpperCase();
       const badge = $('rigStatusBadge');
       if (badge) {
         badge.className = 'badge badge-emerald';
-        badge.innerText = 'IA configurada en el servidor';
+        badge.innerText = label + ' (servidor)';
+      }
+      const container = $('apiVaultContainer');
+      if (container) {
+        container.innerHTML =
+          '<button type="button" class="vault-pill vault-ok" onclick="toggleVaultPopover(event)" title="Clave guardada en el servidor local.">🔒 ' + label + ' ▾</button>' +
+          '<div id="apiVaultPopover" class="vault-popover" onclick="event.stopPropagation()">' +
+          '<span style="font-size:.72rem;color:#34D399;font-weight:600;">' + label + ' (servidor)</span>' +
+          '<button type="button" class="btn-vault-action" onclick="testServerApiKey()" title="Probar conexión">🧪 Probar</button>' +
+          '<button type="button" class="btn-vault-action" id="btnChangeApiKey" onclick="changeApiKey(this)" title="Cambiar clave">⚙️ Cambiar</button>' +
+          '</div>';
       }
     }
   } catch (e) {}
+}
+
+async function testServerApiKey() {
+  const badge = $('rigStatusBadge');
+  if (badge) badge.innerText = '⏳ Probando...';
+  try {
+    const t0 = performance.now();
+    const res = await fetch('/api/config/test-server-key', { method: 'POST' });
+    const data = await res.json();
+    const ms = Math.round(performance.now() - t0);
+    if (data.success) {
+      if (badge) {
+        badge.className = 'badge badge-emerald';
+        badge.innerText = '🟢 ' + data.provider.toUpperCase() + ' (' + ms + ' ms)';
+      }
+      showToast('✅ Conexión activa con ' + data.provider.toUpperCase() + '\nModelo: ' + data.model + '\nLatencia: ' + ms + ' ms');
+    } else {
+      if (badge) {
+        badge.className = 'badge badge-crimson';
+        badge.innerText = '🔴 Error de conexión';
+      }
+      showToast('❌ ' + (data.error || 'No se pudo conectar.'));
+    }
+  } catch (err) {
+    showToast('Error de red: ' + err.message);
+  }
 }
 
 /* ------------------------------------------------------------------ */
 /* Carga del ejemplo                                                   */
 /* ------------------------------------------------------------------ */
 async function loadSampleData() {
-  try {
-    const res = await fetch('/api/sample');
-    const data = await res.json();
-    $('rawTextInput').value = data.sample_text;
-    const start = $('periodStartInput');
-    const end = $('periodEndInput');
-    if (start) start.value = '07:00';
-    if (end) end.value = '24:00';
-    runStage1Audit();
-  } catch (err) {
-    alert('No se pudo cargar el ejemplo: ' + err.message);
+  const execSample = async () => {
+    try {
+      const res = await fetch('/api/sample');
+      const data = await res.json();
+      $('wellNameInput').value = 'Yopo-1';
+      $('rawTextInput').value = data.sample_text;
+      const start = $('periodStartInput');
+      const end = $('periodEndInput');
+      if (start) start.value = '07:00';
+      if (end) end.value = '24:00';
+      setActiveReportId(null);
+      box2Dirty = false;
+      await _executeAudit(data.sample_text, true, $('btnAuditStage1'), '⏳ Auditando...', '⚡ 1. Auditar Reporte', { persistWellState: false });
+    } catch (err) {
+      showToast('No se pudo cargar el ejemplo: ' + err.message);
+    }
+  };
+  if (box2Dirty) {
+    _armConfirmButton($('btnLoadSample'), '¿Reemplazar Caja 2?', execSample);
+    return;
   }
+  await execSample();
 }
 
 /* ------------------------------------------------------------------ */
 /* Render de hallazgos y completitud                                   */
 /* ------------------------------------------------------------------ */
+function focusLineInBox2(lineNumber, quote) {
+  const editor = $('polishedTextInput');
+  if (!editor) return;
+  if (isDiffMode) toggleDiffMode();
+  if (isBlocksMode) toggleBlocksMode();
+  editor.focus();
+  const lines = editor.value.split('\n');
+  const idxLine = Math.max(0, Math.min(lines.length - 1, (lineNumber || 1) - 1));
+  let startOffset = 0;
+  for (let i = 0; i < idxLine; i++) startOffset += lines[i].length + 1;
+  const lineText = lines[idxLine] || '';
+  let selStart = startOffset;
+  let selEnd = startOffset + lineText.length;
+  if (quote) {
+    const q = quote.slice(0, 30).trim();
+    const qPos = lineText.indexOf(q);
+    if (qPos >= 0) {
+      selStart = startOffset + qPos;
+      selEnd = selStart + Math.min(lineText.length - qPos, quote.length);
+    }
+  }
+  editor.setSelectionRange(selStart, selEnd);
+  editor.scrollTop = Math.max(0, (idxLine - 3) * 20);
+}
+
+function _stableSlug(s) {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 40);
+}
+
+function _parseBox2Blocks(txt) {
+  const rx = /^\s*(\d{1,2}:\d{2})\s*(?:-\s*(\d{1,2}:\d{2}))?/;
+  const blocks = [];
+  (txt || '').split('\n').forEach((line, idx) => {
+    const m = line.match(rx);
+    if (m) {
+      const from = m[1];
+      const to = m[2] || from;
+      blocks.push({ line: idx + 1, from, to, range: from + '–' + to, text: line });
+    }
+  });
+  return blocks;
+}
+
+function _findBlockForLine(lineNum, blocks) {
+  if (!lineNum || !blocks.length) return null;
+  let best = null;
+  for (let i = 0; i < blocks.length; i++) {
+    if (blocks[i].line <= lineNum) best = blocks[i];
+    else break;
+  }
+  return best;
+}
+
+function _buildChecklistItems(findings, comp, box2Text) {
+  let blocks = _parseBox2Blocks(box2Text);
+  if (!blocks.length && comp && Array.isArray(comp.by_operation)) {
+    blocks = comp.by_operation.map((op) => ({
+      line: op.line || 1,
+      from: op.from || 'Nota',
+      to: op.to || 'P1',
+      range: (op.from || 'Nota') + '–' + (op.to || 'P1'),
+      text: op.text || '',
+    }));
+  }
+  const items = [];
+  const seenIds = new Set();
+  const pushUnique = (item) => {
+    let id = item.id;
+    let n = 2;
+    while (seenIds.has(id)) { id = item.id + '#' + n++; }
+    seenIds.add(id);
+    item.id = id;
+    items.push(item);
+  };
+
+  (findings || []).forEach((f) => {
+    if (f.agent === 'completeness' && String(f.badge || '').includes('COMPLETITUD') && String(f.badge || '').includes('FALTAN DATOS')) {
+      return;
+    }
+    const line = f.evidence && f.evidence.line;
+    const blk = _findBlockForLine(line, blocks);
+    const isGlobal = !blk || f.agent === 'chrono' || f.agent === 'well' || f.agent === 'completeness';
+    const groupKey = isGlobal ? 'Encabezado y Cronología' : blk.range;
+    const id = 'f|' + groupKey + '|' + (f.agent || '') + '|' + _stableSlug(f.badge) + '|' + _stableSlug((f.message || '').slice(0, 45));
+    pushUnique({
+      id,
+      kind: 'finding',
+      groupKey,
+      groupLine: blk ? blk.line : 1,
+      severity: (f.severity || 'info').toLowerCase(),
+      badge: f.badge || 'Hallazgo',
+      agent: f.agent || '',
+      message: f.message || '',
+      evidence: f.evidence || null,
+      standard: f.standard || null,
+      suggestion: f.suggestion || null,
+      autofix: f.autofix || null,
+      rawFinding: f,
+    });
+  });
+
+  ((comp && comp.by_operation) || []).forEach((op) => {
+    const range = (op.from || '') + '–' + (op.to || '');
+    const blk = blocks.find((b) => b.range === range || b.from === op.from);
+    const groupKey = range || 'Operaciones';
+    (op.missing || []).forEach((m) => {
+      const id = 'm|' + groupKey + '|' + (op.op || op.label || '') + '|' + (m.key || _stableSlug(m.label));
+      pushUnique({
+        id,
+        kind: 'missing',
+        groupKey,
+        groupLabel: op.label || '',
+        groupLine: blk ? blk.line : 1,
+        severity: m.priority === 'requerido' ? 'warning' : 'info',
+        badge: (m.priority === 'requerido' ? '✍️ FALTA REQUERIDO: ' : '💡 RECOMENDADO: ') + m.label,
+        agent: 'completitud',
+        message: 'Operación ' + (op.label || '') + ' (' + range + ') · Sugerencia: ' + (m.hint || ''),
+        evidence: blk ? { line: blk.line, quote: blk.text.slice(0, 80) } : null,
+        standard: m.priority === 'requerido' ? 'Campo obligatorio' : 'Campo recomendado',
+        suggestion: 'Complete «' + m.label + '» en el bloque ' + range + '.',
+        missingLabel: m.label,
+        missingHint: m.hint || '',
+        blockFrom: op.from,
+      });
+    });
+  });
+
+  const headerMissing = (comp && comp.header && comp.header.missing) || [];
+  headerMissing.forEach((m) => {
+    const id = 'h|' + (m.key || _stableSlug(m.label));
+    pushUnique({
+      id,
+      kind: 'missing_header',
+      groupKey: 'Encabezado y Cronología',
+      groupLine: 1,
+      severity: m.priority === 'requerido' ? 'warning' : 'info',
+      badge: '📋 ENCABEZADO: ' + m.label,
+      agent: 'completitud',
+      message: 'Falta en encabezado · Ejemplo: ' + (m.hint || ''),
+      evidence: { line: 1 },
+      standard: m.priority === 'requerido' ? 'Encabezado obligatorio' : 'Encabezado recomendado',
+      suggestion: 'Agregue ' + m.label + ' al inicio del reporte.',
+      missingLabel: m.label,
+      missingHint: m.hint || '',
+    });
+  });
+
+  return items;
+}
+
+function _syncChecklistItems(findings, comp, box2Text, preserveAndAutoResolve) {
+  const newItems = _buildChecklistItems(findings, comp, box2Text);
+  if (!preserveAndAutoResolve) {
+    checklistState = {};
+    newItems.forEach((it) => {
+      if (it.severity === 'success') {
+        checklistState[it.id] = { status: 'done', auto: true, reason: 'Verificado' };
+      }
+    });
+    checklistBaselineItems = newItems;
+    return;
+  }
+
+  const newIds = new Set(newItems.map((it) => it.id));
+  const merged = [];
+
+  newItems.forEach((it) => {
+    const prev = checklistState[it.id];
+    if (it.severity === 'success') {
+      checklistState[it.id] = { status: 'done', auto: true, reason: 'Verificado' };
+    } else if (prev && prev.status === 'done' && (it.severity === 'critical' || it.severity === 'warning')) {
+      // Si reaparece un error tras editar, se reabre para revisión
+      checklistState[it.id] = { status: 'pending' };
+    }
+    merged.push(it);
+  });
+
+  (checklistBaselineItems || []).forEach((prevItem) => {
+    if (!newIds.has(prevItem.id) && prevItem.severity !== 'success') {
+      const st = checklistState[prevItem.id];
+      if (!st || st.status !== 'dismissed') {
+        checklistState[prevItem.id] = { status: 'done', auto: true, reason: 'Verificado al re-auditar' };
+      }
+      merged.push(prevItem);
+    }
+  });
+
+  checklistBaselineItems = merged;
+}
+
+function _getItemState(id) {
+  return checklistState[id] || { status: 'pending' };
+}
+
+function setChecklistFilter(f) {
+  checklistFilter = f || 'all';
+  document.querySelectorAll('.chk-filter-btn').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-filter') === checklistFilter);
+  });
+  renderChecklistBoard();
+}
+
+function _cleanMarkerInBox2(blockFrom, fieldLabel) {
+  const ed = $('polishedTextInput');
+  if (!ed || !fieldLabel) return;
+  const lines = ed.value.split('\n');
+  const esc = fieldLabel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let changed = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (blockFrom && !lines[i].trim().startsWith(blockFrom)) continue;
+    lines[i] = lines[i].replace(/\[completar:\s*([^\]]+)\]/gi, (full, inner) => {
+      const parts = inner.split(',').map((s) => s.trim()).filter((s) => s && !new RegExp('^' + esc + '$', 'i').test(s));
+      changed = true;
+      return parts.length ? '[completar: ' + parts.join(', ') + ']' : '';
+    }).replace(/\s{2,}/g, ' ').trimEnd();
+  }
+  if (changed) {
+    ed.value = lines.join('\n');
+    box2Dirty = true;
+    syncBox2Backdrop();
+  }
+}
+
+function _replaceMarkerWithValue(blockFrom, fieldLabel, userValue) {
+  const ed = $('polishedTextInput');
+  if (!ed || !userValue.trim()) return false;
+  const lines = ed.value.split('\n');
+  const esc = (fieldLabel || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  let replaced = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (blockFrom && !lines[i].trim().startsWith(blockFrom)) continue;
+    if (/\[completar:[^\]]+\]/i.test(lines[i])) {
+      lines[i] = lines[i].replace(/\[completar:\s*([^\]]+)\]/i, (full, inner) => {
+        const parts = inner.split(',').map((s) => s.trim()).filter((s) => s && !new RegExp('^' + esc + '$', 'i').test(s));
+        replaced = true;
+        const valText = fieldLabel + ': ' + userValue.trim();
+        return parts.length ? valText + ' [completar: ' + parts.join(', ') + ']' : valText;
+      });
+      break;
+    }
+  }
+  if (replaced) {
+    ed.value = lines.join('\n');
+    box2Dirty = true;
+    syncBox2Backdrop();
+  }
+  return replaced;
+}
+
+function _escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+let activeSyncKey = null; // e.g. 't:08:00' or 'p:1'
+
+function _computeEditorBlocks(text) {
+  const lines = String(text || '').split('\n');
+  const timeRx = /^\s*(\d{1,2}:\d{2})(?:\s*-\s*\d{1,2}:\d{2})?\b/;
+  const metaRx = /^\s*(?:pozo|well|campo|field|operadora|operator|contratista|contractor|equipo|rig|taladro|fecha|date|d[ií]a|day|turno|shift|fluido|fluid)\s*[:=]/i;
+  const hasAnyTime = lines.some((l) => timeRx.test(l));
+
+  const lineMeta = [];
+  const blocks = [];
+  let curBlock = null;
+  let paraCount = 0;
+
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (metaRx.test(trimmed)) {
+      lineMeta.push({ key: 'hdr', band: -1, isHeader: true });
+      curBlock = null;
+      return;
+    }
+    if (hasAnyTime) {
+      const m = line.match(timeRx);
+      if (m) {
+        paraCount++;
+        const key = 't:' + m[1];
+        curBlock = { key, timeKey: m[1], blockIndex: blocks.length, band: paraCount % 2, startLine: idx, endLine: idx, lines: [line] };
+        blocks.push(curBlock);
+        lineMeta.push({ key, band: curBlock.band, isHeader: false });
+      } else if (!trimmed) {
+        lineMeta.push({ key: null, band: -1, isHeader: false });
+      } else if (curBlock) {
+        curBlock.endLine = idx;
+        curBlock.lines.push(line);
+        lineMeta.push({ key: curBlock.key, band: curBlock.band, isHeader: false });
+      } else {
+        lineMeta.push({ key: 'hdr', band: -1, isHeader: true });
+      }
+    } else {
+      if (!trimmed) {
+        curBlock = null;
+        lineMeta.push({ key: null, band: -1, isHeader: false });
+      } else {
+        if (!curBlock) {
+          paraCount++;
+          const key = 'p:' + paraCount;
+          curBlock = { key, timeKey: null, blockIndex: blocks.length, band: paraCount % 2, startLine: idx, endLine: idx, lines: [line] };
+          blocks.push(curBlock);
+        } else {
+          curBlock.endLine = idx;
+          curBlock.lines.push(line);
+        }
+        lineMeta.push({ key: curBlock.key, band: curBlock.band, isHeader: false });
+      }
+    }
+  });
+
+  blocks.forEach((b) => { b.text = b.lines.join('\n'); });
+  return { lines, lineMeta, blocks };
+}
+
+function _renderBackdrop(textareaEl, backdropEl, mode) {
+  if (!textareaEl || !backdropEl) return;
+  const { lines, lineMeta } = _computeEditorBlocks(textareaEl.value || '');
+  const staleTimeKeys = new Set();
+  if (mode === 'en' && Object.keys(translatedSpanishSnapshot).length) {
+    _parseTimedLines(($('polishedTextInput') || {}).value || '').forEach((r) => {
+      if (translatedSpanishSnapshot[r.time] !== undefined && translatedSpanishSnapshot[r.time] !== r.body) {
+        const startT = (r.time.match(/^(\d{1,2}:\d{2})/) || [])[1];
+        if (startT) staleTimeKeys.add('t:' + startT);
+      }
+    });
+  }
+  const enFlaggedRx = (mode === 'en' && latestEnglishFlaggedTokens.length)
+    ? new RegExp('\\b(' + latestEnglishFlaggedTokens.map((t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')\\b', 'gi')
+    : null;
+  let blankIdx = 0;
+  const htmlLines = lines.map((rawLine, idx) => {
+    const meta = lineMeta[idx] || { key: null, band: -1 };
+    let lineHtml = _escapeHtml(rawLine);
+    if (mode === true || mode === 'es') {
+      lineHtml = lineHtml.replace(/\[completar:[^\]]+\]/gi, (m) => '<mark class="hl-blank" data-blank-idx="' + (blankIdx++) + '">' + m + '</mark>');
+      lineHtml = lineHtml.replace(/\b(ok|varios|aprox\.?)\b/gi, (m) => '<mark class="hl-vague">' + m + '</mark>');
+    } else if (mode === 'en') {
+      lineHtml = lineHtml.replace(/\[(?:complete|completar):[^\]]+\]/gi, (m) => '<mark class="hl-blank" data-blank-idx="' + (blankIdx++) + '">' + m + '</mark>');
+      if (enFlaggedRx) {
+        lineHtml = lineHtml.replace(enFlaggedRx, (m) => '<mark class="hl-vague">' + m + '</mark>');
+      }
+    }
+    const cls = ['hl-line'];
+    if (activeSyncKey && meta.key === activeSyncKey) cls.push('hl-band-active');
+    else if (meta.key && staleTimeKeys.has(meta.key)) cls.push('hl-band-stale');
+    else if (meta.band === 0) cls.push('hl-band-even');
+    else if (meta.band === 1) cls.push('hl-band-odd');
+    return '<div class="' + cls.join(' ') + '">' + (lineHtml || '&#8203;') + '</div>';
+  });
+  backdropEl.innerHTML = htmlLines.join('');
+  backdropEl.scrollTop = textareaEl.scrollTop;
+}
+
+function syncBox1Backdrop() {
+  _renderBackdrop($('rawTextInput'), $('box1Backdrop'), false);
+}
+
+function syncBox2Backdrop() {
+  _renderBackdrop($('polishedTextInput'), $('box2Backdrop'), true);
+}
+
+function syncBox4Backdrop() {
+  _renderBackdrop($('englishOutputBox'), $('box4Backdrop'), 'en');
+}
+
+let _activeBlankCtx = null;
+
+function hideBlankPopover(markDismissed) {
+  const pop = $('blankQuickPopover');
+  if (pop) pop.style.display = 'none';
+  if (markDismissed && _activeBlankCtx) {
+    _activeBlankCtx.dismissed = true;
+    if (_activeBlankCtx.textarea) _activeBlankCtx.textarea.focus();
+  } else if (!markDismissed) {
+    _activeBlankCtx = null;
+  }
+}
+
+function _findBlankAtCursor(textareaEl) {
+  if (!textareaEl) return null;
+  const txt = textareaEl.value || '';
+  const pos = textareaEl.selectionStart || 0;
+  const rx = /\[(?:completar|complete):[^\]]+\]/gi;
+  let m;
+  let idx = 0;
+  while ((m = rx.exec(txt)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (pos >= start && pos <= end) {
+      return { start, end, tokenText: m[0], idx };
+    }
+    idx++;
+  }
+  return null;
+}
+
+function _getParagraphAround(text, startPos) {
+  const before = text.slice(0, startPos);
+  const after = text.slice(startPos);
+  const prevBreak = before.lastIndexOf('\n\n');
+  const nextBreak = after.indexOf('\n\n');
+  return text.slice(prevBreak === -1 ? 0 : prevBreak + 2, nextBreak === -1 ? text.length : startPos + nextBreak);
+}
+
+function _buildBlankChips(tokenText, paraText) {
+  const chips = [];
+  if (/\b(descanso|esper[oó]\s+luz|standby|espera\s+de)\b/i.test(paraText)) {
+    chips.push({ label: '🚫 No aplica en este bloque (quitar)', action: 'remove', dismiss: true });
+  }
+  if (/\bbpm\b/i.test(tokenText) && /\bbbl\/min\b/i.test(paraText)) {
+    chips.push({ label: '✓ Ya está en bbl/min (quitar)', action: 'remove', dismiss: true });
+  }
+  if (/alambre|wire/i.test(tokenText)) {
+    ['0.125"', '0.108"', '0.092"'].forEach((v) => chips.push({ label: v, value: v }));
+  }
+  if (/prueba\s*pce|lubricador|bop|pressure\s*test/i.test(tokenText)) {
+    ['3000 psi x 10 min OK', '5000 psi x 15 min OK'].forEach((v) => chips.push({ label: v, value: v }));
+  }
+  if (/peso|wob|klb|tensi[oó]n|overpull/i.test(tokenText)) {
+    ['15 klb', '0 overpull'].forEach((v) => chips.push({ label: v, value: v }));
+  }
+  if (/fluido|densidad|ppg/i.test(tokenText)) {
+    ['8.34 ppg agua', '9.0 ppg KCl'].forEach((v) => chips.push({ label: v, value: v }));
+  }
+  return chips;
+}
+
+function _replaceActiveBlank(replacement) {
+  if (!_activeBlankCtx || !_activeBlankCtx.textarea) return;
+  const { textarea, start, end } = _activeBlankCtx;
+  const txt = textarea.value || '';
+  const before = txt.slice(0, start);
+  const after = txt.slice(end);
+  let nextVal;
+  let caretPos;
+  if (!replacement) {
+    const cleanBefore = before.replace(/[ \t]+$/, '');
+    const cleanAfter = after.replace(/^[ \t]+/, '');
+    const needSpace = cleanBefore && cleanAfter && !/[\n\r]$/.test(cleanBefore) && !/^[\n\r.,;:]/.test(cleanAfter);
+    nextVal = cleanBefore + (needSpace ? ' ' : '') + cleanAfter;
+    caretPos = cleanBefore.length;
+  } else {
+    nextVal = before + replacement + after;
+    caretPos = start + replacement.length;
+  }
+  textarea.value = nextVal;
+  if (textarea.id === 'polishedTextInput') {
+    box2Dirty = true;
+    syncBox2Backdrop();
+    syncBox4Backdrop();
+  } else if (textarea.id === 'englishOutputBox') {
+    syncBox4Backdrop();
+  }
+  captureActiveTabState();
+  _activeBlankCtx = null;
+  const pop = $('blankQuickPopover');
+  if (pop) pop.style.display = 'none';
+  textarea.focus();
+  textarea.setSelectionRange(caretPos, caretPos);
+}
+
+function applyBlankPopoverInput() {
+  const inp = $('blankPopInput');
+  const val = inp ? inp.value.trim() : '';
+  if (!val) {
+    removeActiveBlankToken();
+    return;
+  }
+  _replaceActiveBlank(val);
+}
+
+function removeActiveBlankToken() {
+  _replaceActiveBlank('');
+}
+
+function nextBlankFromPopover() {
+  hideBlankPopover(false);
+  focusNextPlaceholder();
+}
+
+function maybeShowBlankPopover(textareaEl, backdropEl, fromExplicitFocus) {
+  const pop = $('blankQuickPopover');
+  if (!pop || !textareaEl || !backdropEl) return;
+  const found = _findBlankAtCursor(textareaEl);
+  if (!found) {
+    _activeBlankCtx = null;
+    pop.style.display = 'none';
+    return;
+  }
+  if (!fromExplicitFocus && _activeBlankCtx && _activeBlankCtx.dismissed &&
+      _activeBlankCtx.start === found.start && _activeBlankCtx.end === found.end &&
+      _activeBlankCtx.textarea === textareaEl) {
+    return;
+  }
+
+  const sameToken = _activeBlankCtx && _activeBlankCtx.textarea === textareaEl &&
+    _activeBlankCtx.start === found.start && _activeBlankCtx.end === found.end;
+  _activeBlankCtx = { textarea: textareaEl, backdrop: backdropEl, ...found, dismissed: false };
+
+  const lbl = $('blankPopLabel');
+  if (lbl) lbl.innerText = '✍️ ' + found.tokenText;
+
+  const inp = $('blankPopInput');
+  if (inp && !sameToken) inp.value = '';
+
+  const chipsBox = $('blankPopChips');
+  if (chipsBox) {
+    chipsBox.innerHTML = '';
+    const para = _getParagraphAround(textareaEl.value || '', found.start);
+    const chips = _buildBlankChips(found.tokenText, para);
+    const hasMulti = found.tokenText.includes(',');
+    chips.forEach((c) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'blank-chip-btn' + (c.dismiss ? ' chip-dismiss' : '');
+      b.innerText = c.label;
+      b.addEventListener('click', () => {
+        if (c.action === 'remove') {
+          removeActiveBlankToken();
+        } else if (!hasMulti && !(inp && inp.value.trim())) {
+          _replaceActiveBlank(c.value);
+        } else if (inp) {
+          inp.value = inp.value.trim() ? inp.value.trim() + ', ' + c.value : c.value;
+          inp.focus();
+        }
+      });
+      chipsBox.appendChild(b);
+    });
+    chipsBox.style.display = chips.length ? 'flex' : 'none';
+  }
+
+  pop.style.display = 'flex';
+  const markEl = backdropEl.querySelector('.hl-blank[data-blank-idx="' + found.idx + '"]');
+  const taRect = textareaEl.getBoundingClientRect();
+  const mRect = markEl ? markEl.getBoundingClientRect() : { left: taRect.left + 16, top: taRect.top + 16, bottom: taRect.top + 36 };
+  const popW = pop.offsetWidth || 340;
+  const popH = pop.offsetHeight || 130;
+  let left = Math.min(Math.max(12, mRect.left), window.innerWidth - popW - 12);
+  let top = mRect.bottom + 6;
+  if (top + popH > window.innerHeight - 12) {
+    top = Math.max(12, mRect.top - popH - 6);
+  }
+  pop.style.left = left + 'px';
+  pop.style.top = top + 'px';
+
+  if (fromExplicitFocus && inp) {
+    setTimeout(() => inp.focus(), 0);
+  }
+}
+
+function _getCursorBlock(textareaEl) {
+  if (!textareaEl) return null;
+  const pos = textareaEl.selectionStart || 0;
+  const lineIdx = (textareaEl.value || '').slice(0, pos).split('\n').length - 1;
+  const parsed = _computeEditorBlocks(textareaEl.value || '');
+  const meta = parsed.lineMeta[lineIdx];
+  if (!meta || !meta.key || meta.isHeader) return null;
+  const blk = parsed.blocks.find((b) => b.key === meta.key);
+  return blk ? { ...blk, allBlocks: parsed.blocks } : null;
+}
+
+function _scrollEditorToBlock(textareaEl, backdropEl, targetKey) {
+  if (!textareaEl || !targetKey) return;
+  let blockTop = null;
+  let blockBottom = null;
+  if (backdropEl) {
+    const activeLines = backdropEl.querySelectorAll('.hl-band-active');
+    if (activeLines.length) {
+      const first = activeLines[0];
+      const last = activeLines[activeLines.length - 1];
+      blockTop = first.offsetTop;
+      blockBottom = last.offsetTop + last.offsetHeight;
+    }
+  }
+  if (blockTop === null) {
+    const parsed = _computeEditorBlocks(textareaEl.value || '');
+    const blk = parsed.blocks.find((b) => b.key === targetKey);
+    if (!blk) return;
+    blockTop = Math.max(0, blk.startLine * 20);
+    blockBottom = blockTop + 40;
+  }
+  const viewH = textareaEl.clientHeight || 300;
+  const curTop = textareaEl.scrollTop || 0;
+  const isVisible = blockTop >= curTop + 8 && blockTop <= curTop + viewH - 56;
+  if (isVisible) return;
+  const targetTop = Math.max(0, blockTop - Math.round(viewH * 0.18));
+  textareaEl.scrollTop = targetTop;
+  if (backdropEl) backdropEl.scrollTop = targetTop;
+}
+
+function syncPeerBoxFromCursor(source) {
+  const editors = {
+    box1: { el: $('rawTextInput'), bd: $('box1Backdrop') },
+    box2: { el: $('polishedTextInput'), bd: $('box2Backdrop') },
+    box4: { el: $('englishOutputBox'), bd: $('box4Backdrop') },
+  };
+  const src = editors[source];
+  if (!src || !src.el) return;
+  const blk = _getCursorBlock(src.el);
+  const newKey = blk ? blk.key : null;
+  if (newKey !== activeSyncKey) {
+    activeSyncKey = newKey;
+  }
+  syncBox1Backdrop();
+  syncBox2Backdrop();
+  syncBox4Backdrop();
+  if (!activeSyncKey) return;
+
+  Object.keys(editors).forEach((k) => {
+    if (k === source) return;
+    if (k === 'box2' && isBlocksMode && $('blocksEditorBox')) {
+      const cards = $('blocksEditorBox').querySelectorAll('.blk-card');
+      cards.forEach((c) => {
+        const inp = c.querySelector('.blk-time-input');
+        const t = inp ? (inp.value.match(/^\s*(\d{1,2}:\d{2})/) || [])[1] : null;
+        const match = t && activeSyncKey === 't:' + t;
+        c.classList.toggle('blk-sync-active', !!match);
+        if (match) c.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+      return;
+    }
+    const peer = editors[k];
+    if (peer && peer.el) _scrollEditorToBlock(peer.el, peer.bd, activeSyncKey);
+  });
+}
+
+async function retranslateActiveParagraph() {
+  const polEl = $('polishedTextInput');
+  const outEl = $('englishOutputBox');
+  const btn = $('btnRetranslateParagraph');
+  if (!polEl || !outEl) return;
+
+  let targetKey = null;
+  if (document.activeElement === outEl) {
+    const enBlk = _getCursorBlock(outEl);
+    if (enBlk) targetKey = enBlk.key;
+  } else if (document.activeElement === polEl) {
+    const esCursorBlk = _getCursorBlock(polEl);
+    if (esCursorBlk) targetKey = esCursorBlk.key;
+  }
+  if (!targetKey) targetKey = activeSyncKey;
+
+  const parsedEs = _computeEditorBlocks(polEl.value || '');
+  const esBlk = (targetKey && parsedEs.blocks.find((b) => b.key === targetKey)) || _getCursorBlock(polEl);
+  if (!esBlk || !esBlk.text.trim()) {
+    showToast('Coloque el cursor dentro del párrafo o bloque horario que desea re-traducir (en Caja 2 o Caja 4).', 'warning');
+    return;
+  }
+
+  const well = ($('wellNameInput') || {}).value.trim() || 'Yopo-1';
+  const style = ($('translationStyleSelect') || {}).value || 'iadc';
+  const disc = ($('disciplineSelect') || {}).value ||
+    (window.latestAuditData && window.latestAuditData.detected_discipline && window.latestAuditData.detected_discipline.code) || null;
+
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ Traduciendo...'; }
+  try {
+    const res = await fetch('/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        polished_spanish: esBlk.text,
+        well_name: well,
+        api_key: getClientApiKey(),
+        provider: getClientProvider(),
+        discipline: disc,
+        style: style,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al re-traducir párrafo');
+
+    const newEnPara = (data.english_iadc || '').trim();
+    const curEn = (outEl.value || '').trim();
+    if (!curEn) {
+      outEl.value = newEnPara;
+    } else {
+      const parsedEn = _computeEditorBlocks(outEl.value || '');
+      const targetEnBlk = parsedEn.blocks.find((b) => b.key === esBlk.key) || parsedEn.blocks[esBlk.blockIndex];
+      if (targetEnBlk) {
+        const lines = parsedEn.lines.slice();
+        lines.splice(targetEnBlk.startLine, targetEnBlk.endLine - targetEnBlk.startLine + 1, ...newEnPara.split('\n'));
+        outEl.value = lines.join('\n');
+      } else {
+        outEl.value = curEn + '\n\n' + newEnPara;
+      }
+    }
+
+    _parseTimedLines(esBlk.text).forEach((r) => {
+      translatedSpanishSnapshot[r.time] = r.body;
+    });
+    activeSyncKey = esBlk.key;
+    syncBox1Backdrop();
+    syncBox2Backdrop();
+    syncBox4Backdrop();
+    if (isAlignedMode) renderAlignedTable();
+    verifyEnglishBox();
+    captureActiveTabState();
+    showToast('✓ Párrafo re-traducido al inglés IADC.', 'success');
+  } catch (err) {
+    showToast('Error al re-traducir párrafo: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = '🎯 Re-traducir párrafo'; }
+  }
+}
+
+async function auditActiveParagraph() {
+  const rawEl = $('rawTextInput');
+  const polEl = $('polishedTextInput');
+  const btn = $('btnAuditParagraph');
+  if (!rawEl || !polEl) return;
+  const blk = _getCursorBlock(rawEl);
+  if (!blk || !blk.text.trim()) {
+    showToast('Coloque el cursor dentro del párrafo o bloque horario que desea auditar en Caja 1.', 'warning');
+    rawEl.focus();
+    return;
+  }
+
+  const headerLines = (rawEl.value || '').split('\n').filter((l) =>
+    /^\s*(?:pozo|well|fluido|fluid|equipo|rig)\s*[:=]/i.test(l)
+  ).slice(0, 3);
+  const prevBlk = blk.blockIndex > 0 ? blk.allBlocks[blk.blockIndex - 1] : null;
+  const ctxParts = [];
+  if (headerLines.length) ctxParts.push(headerLines.join(' | '));
+  if (prevBlk && prevBlk.text) ctxParts.push('Bloque anterior: ' + prevBlk.text.replace(/\s+/g, ' ').slice(0, 180));
+  const contextHint = ctxParts.join('\n');
+
+  const well = ($('wellNameInput') || {}).value.trim();
+  const start = ($('periodStartInput') || {}).value || '00:00';
+  const end = ($('periodEndInput') || {}).value || '24:00';
+
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ Auditando...'; }
+  try {
+    const res = await fetch('/api/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        raw_text: blk.text,
+        well_name: well,
+        period_start: start,
+        period_end: end,
+        api_key: getClientApiKey(),
+        provider: getClientProvider(),
+        use_ai: true,
+        persist_well_state: false,
+        mode: blk.timeKey ? 'timed' : 'fragment',
+        context_hint: contextHint || null,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al auditar párrafo');
+
+    const newPara = (data.corrected_spanish || blk.text).trim();
+    const curPol = (polEl.value || '').trim();
+    if (!curPol) {
+      polEl.value = newPara;
+    } else {
+      const parsedPol = _computeEditorBlocks(curPol);
+      const targetBlk = parsedPol.blocks.find((b) => b.key === blk.key) || parsedPol.blocks[blk.blockIndex];
+      if (targetBlk) {
+        const lines = parsedPol.lines.slice();
+        lines.splice(targetBlk.startLine, targetBlk.endLine - targetBlk.startLine + 1, ...newPara.split('\n'));
+        polEl.value = lines.join('\n');
+      } else {
+        polEl.value = curPol + (blk.timeKey ? '\n' : '\n\n') + newPara;
+      }
+    }
+
+    const aiFromPara = (data.agent_findings || []).filter((f) => !DETERMINISTIC_AGENTS.has(f.agent));
+    if (aiFromPara.length) {
+      lastAiFindings = lastAiFindings.concat(aiFromPara);
+    }
+
+    activeSyncKey = blk.key;
+    box2Dirty = true;
+    syncBox1Backdrop();
+    syncBox2Backdrop();
+    await reauditBox2();
+    showToast('✅ Párrafo auditado y actualizado en Caja 2 sin tocar los demás.', 'success');
+  } catch (err) {
+    showToast('Error al auditar párrafo: ' + err.message, 'error');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = '🎯 Auditar párrafo'; }
+  }
+}
+
+function applyChecklistAutofix(itemId) {
+  const item = checklistBaselineItems.find((x) => x.id === itemId);
+  if (!item) return;
+  const patch = item.autofix || (item.rawFinding && item.rawFinding.rewrite);
+  if (!patch) return;
+  const ed = $('polishedTextInput');
+  if (!ed) return;
+  if (ed.value.includes(patch.old)) {
+    ed.value = ed.value.replace(patch.old, patch.new);
+    box2Dirty = true;
+    syncBox2Backdrop();
+  } else if (item.evidence && item.evidence.line) {
+    focusLineInBox2(item.evidence.line, item.evidence.quote);
+  }
+  checklistState[itemId] = { status: 'done', auto: false, reason: item.autofix ? 'Corrección aplicada' : 'Mejora aplicada' };
+  renderChecklistBoard();
+  if (isBlocksMode) renderBlocksEditor();
+  captureActiveTabState();
+}
+
+function markChecklistItem(itemId) {
+  checklistState[itemId] = { status: 'done', auto: false, reason: 'Confirmado' };
+  renderChecklistBoard();
+  captureActiveTabState();
+}
+
+function dismissChecklistItem(itemId, reasonText) {
+  const item = checklistBaselineItems.find((x) => x.id === itemId);
+  const reason = (reasonText || '').trim() || 'No aplica en este turno';
+  checklistState[itemId] = { status: 'dismissed', reason };
+  if (item && item.kind === 'missing' && item.missingLabel) {
+    _cleanMarkerInBox2(item.blockFrom, item.missingLabel);
+  }
+  renderChecklistBoard();
+  captureActiveTabState();
+}
+
+function restoreChecklistItem(itemId) {
+  checklistState[itemId] = { status: 'pending' };
+  renderChecklistBoard();
+  captureActiveTabState();
+}
+
+function _buildChecklistCard(item) {
+  const st = _getItemState(item.id);
+  const sev = (item.severity || 'info').toLowerCase();
+  const hasLine = item.evidence && item.evidence.line;
+  const rw = item.rawFinding && item.rawFinding.rewrite;
+  const isRewrite = !!rw || item.agent === 'redaccion';
+  const isMissing = item.kind === 'missing' || item.kind === 'missing_header';
+  const kindCls = isRewrite ? ' kind-rewrite' : (isMissing ? ' kind-missing' : '');
+  const card = el('div', 'finding-card sev-' + sev + ' state-' + st.status + kindCls + (hasLine ? ' clickable' : ''));
+
+  const head = el('div', 'finding-head');
+  if (sev === 'critical') head.appendChild(el('span', 'chk-tag-pill tag-crit', 'ERROR'));
+  else if (isRewrite) head.appendChild(el('span', 'chk-tag-pill tag-rewrite', 'MEJORA'));
+  else if (isMissing) head.appendChild(el('span', 'chk-tag-pill tag-miss', 'FALTA DATO'));
+  else if (sev !== 'success') head.appendChild(el('span', 'chk-tag-pill tag-info', 'INFO'));
+
+  head.appendChild(el('span', '', item.badge || 'Hallazgo'));
+  head.appendChild(el('span', 'finding-agent', ' · ' + (item.agent || '')));
+  if (st.status === 'done') {
+    head.appendChild(el('span', 'chk-status-pill chk-status-done', st.auto ? '✅ Auto-verificado' : '✅ Resuelto'));
+  } else if (st.status === 'dismissed') {
+    head.appendChild(el('span', 'chk-status-pill chk-status-dismissed', '🚫 ' + (st.reason || 'Descartado')));
+  }
+  card.appendChild(head);
+
+  if (item.message) card.appendChild(el('div', '', item.message));
+
+  if (rw && rw.new) {
+    card.appendChild(el('div', 'chk-rewrite-preview', 'Propuesta: ' + rw.new));
+  }
+
+  if (item.evidence && (item.evidence.quote || item.evidence.line)) {
+    const evi = el('div', 'finding-evi');
+    evi.textContent = (item.evidence.line ? 'L' + item.evidence.line + ' · ' : '') + (item.evidence.quote ? '«' + item.evidence.quote + '»' : '');
+    if (hasLine) {
+      evi.title = 'Clic para ir a L' + item.evidence.line + ' en Caja 2';
+      evi.addEventListener('click', (e) => {
+        e.stopPropagation();
+        focusLineInBox2(item.evidence.line, item.evidence.quote);
+      });
+    }
+    card.appendChild(evi);
+  }
+
+  const meta = el('div', 'finding-meta');
+  if (item.standard) meta.appendChild(el('span', 'finding-std', '📏 ' + item.standard));
+  if (item.suggestion) meta.appendChild(el('div', 'finding-fix', '✏️ ' + item.suggestion));
+  if (meta.childNodes.length) card.appendChild(meta);
+
+  const actions = el('div', 'chk-actions');
+  if (hasLine) {
+    const btnGo = el('button', 'chk-act-btn', '🎯 Ir L' + item.evidence.line);
+    btnGo.type = 'button';
+    btnGo.onclick = (e) => { e.stopPropagation(); focusLineInBox2(item.evidence.line, item.evidence.quote); };
+    actions.appendChild(btnGo);
+  }
+
+  if (st.status === 'pending') {
+    if ((item.autofix && item.autofix.old && item.autofix.new) || (rw && rw.old && rw.new)) {
+      const btnFix = el('button', 'chk-act-btn chk-act-apply', rw ? '✨ Aplicar mejora' : '⚡ Aplicar');
+      btnFix.type = 'button';
+      btnFix.onclick = (e) => { e.stopPropagation(); applyChecklistAutofix(item.id); };
+      actions.appendChild(btnFix);
+    }
+    if (item.kind === 'missing' && item.missingLabel) {
+      const btnFill = el('button', 'chk-act-btn chk-act-apply', '✍️ Llenar');
+      btnFill.type = 'button';
+      btnFill.onclick = (e) => {
+        e.stopPropagation();
+        let row = card.querySelector('.chk-inline-fill');
+        if (row) { row.remove(); return; }
+        row = el('div', 'chk-inline-fill');
+        const inp = el('input', 'chk-inline-input');
+        inp.type = 'text';
+        inp.placeholder = item.missingLabel + ' (ej. ' + (item.missingHint || 'valor') + ')';
+        const okBtn = el('button', 'chk-act-btn chk-act-done', 'OK');
+        okBtn.type = 'button';
+        const submitFill = () => {
+          if (!inp.value.trim()) return;
+          const ok = _replaceMarkerWithValue(item.blockFrom, item.missingLabel, inp.value);
+          if (!ok && hasLine) focusLineInBox2(item.evidence.line, item.evidence.quote);
+          markChecklistItem(item.id);
+        };
+        okBtn.onclick = (ev) => { ev.stopPropagation(); submitFill(); };
+        inp.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault(); submitFill(); }
+          if (ev.key === 'Escape') row.remove();
+        });
+        row.appendChild(inp);
+        row.appendChild(okBtn);
+        card.appendChild(row);
+        inp.focus();
+      };
+      actions.appendChild(btnFill);
+    }
+    const btnDone = el('button', 'chk-act-btn chk-act-done', '✓ Listo');
+    btnDone.type = 'button';
+    btnDone.onclick = (e) => { e.stopPropagation(); markChecklistItem(item.id); };
+    actions.appendChild(btnDone);
+
+    const btnDis = el('button', 'chk-act-btn chk-act-dismiss', '✕ Descartar');
+    btnDis.type = 'button';
+    let disTimer = null;
+    btnDis.onclick = (e) => {
+      e.stopPropagation();
+      if (btnDis.dataset.confirming === '1') {
+        if (disTimer) clearTimeout(disTimer);
+        dismissChecklistItem(item.id, 'No aplica en este turno');
+      } else {
+        btnDis.dataset.confirming = '1';
+        btnDis.classList.add('chk-act-confirming');
+        btnDis.innerText = '¿Confirmar descarte?';
+        disTimer = setTimeout(() => {
+          btnDis.dataset.confirming = '';
+          btnDis.classList.remove('chk-act-confirming');
+          btnDis.innerText = '✕ Descartar';
+        }, 3500);
+      }
+    };
+    actions.appendChild(btnDis);
+  } else {
+    const btnRes = el('button', 'chk-act-btn', '↩ Restaurar');
+    btnRes.type = 'button';
+    btnRes.onclick = (e) => { e.stopPropagation(); restoreChecklistItem(item.id); };
+    actions.appendChild(btnRes);
+  }
+
+  card.appendChild(actions);
+  return card;
+}
+
+function renderChecklistBoard() {
+  const container = $('findingsListContainer');
+  const bar = $('chkFilterBar');
+  if (!container) return;
+
+  const items = checklistBaselineItems || [];
+  let cPending = 0, cDone = 0, cDismissed = 0;
+  items.forEach((it) => {
+    const s = _getItemState(it.id).status;
+    if (s === 'done') cDone++;
+    else if (s === 'dismissed') cDismissed++;
+    else cPending++;
+  });
+
+  if (bar) bar.style.display = items.length ? 'flex' : 'none';
+  if ($('cntAll')) $('cntAll').innerText = items.length;
+  if ($('cntPending')) $('cntPending').innerText = cPending;
+  if ($('cntDone')) $('cntDone').innerText = cDone;
+  if ($('cntDismissed')) $('cntDismissed').innerText = cDismissed;
+
+  const badge = $('findingsCountBadge');
+  if (badge && items.length) {
+    badge.innerText = (cDone + cDismissed) + '/' + items.length + ' revisados';
+    badge.className = 'badge ' + (cPending === 0 ? 'badge-emerald' : 'badge-cyan');
+  }
+  const btnT = $('btnTranslateStage2');
+  if (btnT && !btnT.disabled && btnT.dataset.confirming !== '1') {
+    btnT.innerText = cPending > 0 ? ('🚀 2. Traducir (' + cPending + ' pend.)') : '🚀 2. Traducir a Inglés IADC';
+  }
+
+  container.innerHTML = '';
+  if (!items.length) return;
+
+  const groupsMap = new Map();
+  items.forEach((it) => {
+    const k = it.groupKey || 'Encabezado y Cronología';
+    if (!groupsMap.has(k)) {
+      groupsMap.set(k, { key: k, line: it.groupLine || 1, label: it.groupLabel || '', items: [] });
+    }
+    const grp = groupsMap.get(k);
+    if (!grp.label && it.groupLabel) grp.label = it.groupLabel;
+    grp.items.push(it);
+  });
+
+  const sortedGroups = Array.from(groupsMap.values()).sort((a, b) => {
+    if (a.key === 'Encabezado y Cronología') return -1;
+    if (b.key === 'Encabezado y Cronología') return 1;
+    return a.key.localeCompare(b.key);
+  });
+
+  let renderedCount = 0;
+  sortedGroups.forEach((grp) => {
+    const visible = grp.items.filter((it) => {
+      if (checklistFilter === 'all') return true;
+      return _getItemState(it.id).status === checklistFilter;
+    });
+    if (!visible.length) return;
+    renderedCount += visible.length;
+
+    const gDone = grp.items.filter((it) => _getItemState(it.id).status === 'done').length;
+    const gPend = grp.items.filter((it) => _getItemState(it.id).status === 'pending').length;
+    const gDis = grp.items.filter((it) => _getItemState(it.id).status === 'dismissed').length;
+
+    const box = el('div', 'chk-group');
+    const head = el('div', 'chk-group-head');
+    head.title = 'Clic para ir a este bloque en Caja 2';
+    head.onclick = () => focusLineInBox2(grp.line, null);
+    head.appendChild(el('span', '', grp.key + (grp.label ? ' · ' + grp.label : '')));
+    head.appendChild(el('span', 'chk-group-stats', gDone + ' ✅ · ' + gPend + ' ⏳ · ' + gDis + ' 🚫'));
+    box.appendChild(head);
+
+    const listEl = el('div', 'chk-group-items');
+    visible.sort((a, b) => {
+      const rank = { pending: 0, dismissed: 1, done: 2 };
+      return (rank[_getItemState(a.id).status] || 0) - (rank[_getItemState(b.id).status] || 0);
+    });
+    visible.forEach((it) => listEl.appendChild(_buildChecklistCard(it)));
+    box.appendChild(listEl);
+    container.appendChild(box);
+  });
+
+  if (!renderedCount) {
+    container.appendChild(el('div', 'chk-hint', 'No hay ítems en este filtro.'));
+  }
+}
+
 function findingCard(f) {
   const sev = (f.severity || 'info').toLowerCase();
-  const card = el('div', 'finding-card sev-' + sev);
+  const hasLine = f.evidence && f.evidence.line;
+  const card = el('div', 'finding-card sev-' + sev + (hasLine ? ' clickable' : ''));
+  if (hasLine) {
+    card.title = 'Clic para ir a la línea L' + f.evidence.line + ' en Caja 2';
+    card.addEventListener('click', () => focusLineInBox2(f.evidence.line, f.evidence.quote));
+  }
   const head = el('div', 'finding-head', f.badge || 'Hallazgo');
   const agent = el('span', 'finding-agent', ' · ' + (f.agent || ''));
   head.appendChild(agent);
@@ -316,7 +1575,13 @@ function setChip(id, cls, text) {
 /* ------------------------------------------------------------------ */
 /* Etapa 1: auditar y re-auditar                                       */
 /* ------------------------------------------------------------------ */
-function applyAuditResponse(data, start, end) {
+const DETERMINISTIC_AGENTS = new Set([
+  'chrono', 'oilfield-editor', 'cementing', 'tally', 'rig-move',
+  'bop', 'well-control', 'completeness', 'well', 'ai',
+]);
+
+function applyAuditResponse(data, start, end, opts) {
+  const options = opts || {};
   window.latestAuditData = data;
   const notice = $('gapNoticeText');
   const btnT = $('btnTranslateStage2');
@@ -324,33 +1589,81 @@ function applyAuditResponse(data, start, end) {
   const pf = data.preflight || {};
   const win = period.window || { from: start, to: end };
 
-  $('calcDurText').innerText = (period.total_duration || 0) + ' h';
+  const isFrag = data.mode === 'fragment';
+  document.body.classList.toggle('is-fragment-mode', isFrag);
+  $('calcDurText').innerText = isFrag ? 'Nota libre' : ((period.total_duration || 0) + ' h');
   const bal = $('timeBalanceBadge');
   if (bal) {
-    bal.innerText = 'Lapso ' + win.from + '–' + win.to + ' · ' + (period.coverage_pct || 0) + '%';
-    bal.className = 'badge ' + ((period.coverage_pct || 0) >= 99.5 ? 'badge-emerald' : 'badge-amber');
+    if (isFrag) {
+      bal.innerText = '📝 Fragmento sin horas';
+      bal.className = 'badge badge-cyan';
+    } else {
+      bal.innerText = 'Lapso ' + win.from + '–' + win.to + ' · ' + (period.coverage_pct || 0) + '%';
+      bal.className = 'badge ' + ((period.coverage_pct || 0) >= 99.5 ? 'badge-emerald' : 'badge-amber');
+    }
   }
   if (notice) {
     const bits = [];
-    if ((pf.gaps_hours || 0) > 0) bits.push('⚠️ ' + pf.gaps_hours + ' h sin registro');
-    if ((pf.overlaps_hours || 0) > 0) bits.push('⚠️ ' + pf.overlaps_hours + ' h solapadas');
-    if (!bits.length) bits.push('✅ lapso cubierto sin huecos');
-    bits.push('⏱️ ' + (period.events || []).length + ' eventos');
+    if (isFrag) {
+      bits.push('📝 Modo fragmento (sin horas)');
+    } else {
+      if ((pf.gaps_hours || 0) > 0) bits.push('⚠️ ' + pf.gaps_hours + ' h sin registro');
+      if ((pf.overlaps_hours || 0) > 0) bits.push('⚠️ ' + pf.overlaps_hours + ' h solapadas');
+      if (!bits.length) bits.push('✅ lapso cubierto sin huecos');
+      bits.push('⏱️ ' + (period.events || []).length + ' eventos');
+    }
+    if (data.detected_discipline && data.detected_discipline.label) {
+      bits.push('🧭 ' + data.detected_discipline.label);
+    }
     if (data.ai_status && data.ai_status.connected) {
       bits.push('⚡ IA: ' + (data.ai_status.engine || ''));
     } else if (data.ai_status && data.ai_status.error) {
       bits.push('⚠️ IA no disponible: reglas locales');
+    } else if (options.preserveAi && lastAiFindings.length) {
+      bits.push('⚡ Reglas locales + ' + lastAiFindings.length + ' hallazgos IA previos');
     }
     notice.innerHTML = '<span style="color:var(--text-muted);font-weight:600;">' + bits.join(' · ') + '</span>';
   }
 
+  const dSel = $('disciplineSelect');
+  if (dSel && data.detected_discipline) {
+    const autoOpt = dSel.querySelector('option[value=""]');
+    if (autoOpt) autoOpt.textContent = '🧭 Auto: ' + (data.detected_discipline.label || 'General');
+    if (!options.keepDisciplineOverride) dSel.value = '';
+  }
+
   $('polishedTextInput').value = data.corrected_spanish || '';
+  syncBox2Backdrop();
+  box2Dirty = false;
   $('diffViewBox').innerHTML = data.visual_diff_html || '';
   if (isDiffMode) toggleDiffMode();
 
+  let findings = data.agent_findings || [];
+  let tipsList = data.learning_tips || [];
+  if (!options.preserveAi) {
+    lastAiFindings = (data.ai_status && data.ai_status.connected)
+      ? findings.filter((f) => !DETERMINISTIC_AGENTS.has(f.agent))
+      : [];
+    lastAiTips = (data.ai_status && data.ai_status.connected) ? tipsList.slice() : [];
+  } else if (lastAiFindings.length) {
+    const existingMsgs = new Set(findings.map((f) => f.message));
+    const preserved = lastAiFindings
+      .filter((f) => !existingMsgs.has(f.message))
+      .map((f) => Object.assign({}, f, { agent: (f.agent || 'ia') + ' (IA inicial)' }));
+    findings = findings.concat(preserved);
+    data.agent_findings = findings;
+    if (lastAiTips.length) tipsList = Array.from(new Set(tipsList.concat(lastAiTips))).slice(0, 6);
+  }
+
   const tips = $('tipsListContainer');
   tips.innerHTML = '';
-  (data.learning_tips || []).forEach((t) => tips.appendChild(el('li', 'tip-item', t)));
+  tipsList.forEach((t) => tips.appendChild(el('li', 'tip-item', t)));
+  const tipsBtn = $('btnToggleTips');
+  if (tipsBtn) {
+    tipsBtn.style.display = tipsList.length ? 'inline-flex' : 'none';
+    tipsBtn.innerText = '💡 Consejos (' + tipsList.length + ') ▾';
+  }
+  tips.style.display = 'none';
 
   const comp = data.completeness || { score: 0, level: 'Sin datos', missing_required: [] };
   $('tierLabel').innerText = comp.level + ' · ' + comp.score + '%';
@@ -360,12 +1673,14 @@ function applyAuditResponse(data, start, end) {
   bar.style.background = comp.score >= 85 ? 'var(--emerald)' : comp.score >= 65 ? '#38BDF8' : 'var(--amber)';
 
   const missing = comp.missing_required || [];
-  $('missingTipsText').innerText = missing.length
+  const missingTxt = missing.length
     ? 'Falta: ' + missing.slice(0, 3).map((m) => m.label + ' (' + m.from + '–' + m.to + ')').join(' · ')
     : 'No falta ningún campo obligatorio en las operaciones detectadas.';
+  if ($('missingTipsText')) $('missingTipsText').innerText = missingTxt;
+  if ($('completenessPill')) $('completenessPill').title = missingTxt;
 
-  setChip('pfHoursChip', (period.coverage_pct || 0) >= 99.5 ? 'pf-ok' : 'pf-warn',
-    '⏱️ Lapso: ' + win.from + '–' + win.to + ' · ' + (period.coverage_pct || 0) + '%');
+  setChip('pfHoursChip', isFrag ? 'pf-ok' : ((period.coverage_pct || 0) >= 99.5 ? 'pf-ok' : 'pf-warn'),
+    isFrag ? '📝 Modo: Nota libre' : ('⏱️ Lapso: ' + win.from + '–' + win.to + ' · ' + (period.coverage_pct || 0) + '%'));
   setChip('pfMathChip', (pf.critical || 0) > 0 ? 'pf-err' : 'pf-ok',
     (pf.critical || 0) > 0 ? '📐 Aritmética: ' + pf.critical + ' error(es)' : '📐 Aritmética: sin errores');
   setChip('pfNormsChip', comp.score >= 85 ? 'pf-ok' : 'pf-warn',
@@ -373,19 +1688,17 @@ function applyAuditResponse(data, start, end) {
   setChip('pfBlanksChip', missing.length ? 'pf-warn' : 'pf-ok',
     missing.length ? '✍️ Faltan: ' + missing.length + ' campos' : '✍️ Campos obligatorios completos');
 
-  const findings = data.agent_findings || [];
-  const badge = $('findingsCountBadge');
-  if (badge) {
-    badge.innerText = findings.length + ' hallazgos';
-    badge.className = 'badge ' + ((pf.critical || 0) > 0 ? 'badge-crimson' : 'badge-cyan');
-  }
-  renderFindings(findings, false, true);
-  renderCompleteness(comp);
+  _syncChecklistItems(findings, comp, data.corrected_spanish || '', !!options.preserveAi);
+  renderChecklistBoard();
+  if (isBlocksMode) renderBlocksEditor();
+  if (isAlignedMode) renderAlignedTable();
+  captureActiveTabState();
 
   if (btnT) btnT.classList.add('btn-pulse');
 }
 
-async function _executeAudit(text, useAi, triggerBtn, busyLabel, idleLabel) {
+async function _executeAudit(text, useAi, triggerBtn, busyLabel, idleLabel, opts) {
+  const options = opts || {};
   const well = $('wellNameInput').value.trim();
   const start = ($('periodStartInput') || {}).value || '00:00';
   const end = ($('periodEndInput') || {}).value || '24:00';
@@ -393,6 +1706,11 @@ async function _executeAudit(text, useAi, triggerBtn, busyLabel, idleLabel) {
 
   if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.innerText = busyLabel; }
   if (notice) notice.innerHTML = '<span style="color:var(--cyan);font-weight:600;">⏳ Auditando el lapso...</span>';
+
+  const mode = ($('auditModeSelect') || {}).value || 'auto';
+  const discOverride = options.disciplineOverride !== undefined
+    ? options.disciplineOverride
+    : (($('disciplineSelect') || {}).value || '');
 
   try {
     const res = await fetch('/api/audit', {
@@ -406,14 +1724,18 @@ async function _executeAudit(text, useAi, triggerBtn, busyLabel, idleLabel) {
         api_key: getClientApiKey(),
         provider: getClientProvider(),
         use_ai: useAi,
+        persist_well_state: !!options.persistWellState,
+        baseline_text: options.baselineText !== undefined ? options.baselineText : null,
+        mode: options.mode || mode,
+        discipline_override: discOverride || null,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Error del servidor');
-    applyAuditResponse(data, start, end);
+    applyAuditResponse(data, start, end, options);
   } catch (err) {
     if (notice) notice.innerHTML = '<span style="color:var(--crimson);font-weight:700;">❌ ' + err.message + '</span>';
-    alert('Error al auditar: ' + err.message);
+    showToast('Error al auditar: ' + err.message);
   } finally {
     if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.innerText = idleLabel; }
   }
@@ -427,41 +1749,240 @@ async function runStage1Audit() {
     if (notice) notice.innerHTML = '<span style="color:var(--crimson);font-weight:700;">⚠️ Pegue el reporte en la Caja 1.</span>';
     return;
   }
-  await _executeAudit(raw, true, $('btnAuditStage1'), '⏳ Auditando...', '⚡ 1. Auditar Reporte');
+  const execAudit = () => _executeAudit(raw, true, $('btnAuditStage1'), '⏳ Auditando...', '⚡ 1. Auditar Reporte', { persistWellState: false });
+  if (box2Dirty) {
+    _armConfirmButton($('btnAuditStage1'), '¿Sobrescribir Caja 2?', execAudit);
+    return;
+  }
+  await execAudit();
 }
 
 async function reauditBox2() {
   const polished = $('polishedTextInput').value.trim();
   if (!polished) {
-    alert('No hay texto en la Caja 2 para re-auditar.');
+    showToast('No hay texto en la Caja 2 para re-auditar.');
     return;
   }
-  await _executeAudit(polished, false, $('btnReauditBox2'), '⏳ Validando...', '🔄 Re-auditar');
+  const baseline = ($('rawTextInput') || {}).value || '';
+  await _executeAudit(polished, false, $('btnReauditBox2'), '⏳ Validando...', '🔄 Re-auditar', {
+    persistWellState: false,
+    preserveAi: true,
+    baselineText: baseline.trim() ? baseline : null,
+  });
 }
 
 /* ------------------------------------------------------------------ */
 /* Editor: diff y navegación de campos                                 */
 /* ------------------------------------------------------------------ */
 function toggleDiffMode() {
-  const editor = $('polishedTextInput');
+  const wrap = $('box2EditorWrap') || $('polishedTextInput');
   const diffBox = $('diffViewBox');
+  const blkBox = $('blocksEditorBox');
   const btn = $('btnToggleDiff');
+  const btnBlk = $('btnToggleBlocks');
   if (!isDiffMode) {
-    editor.style.display = 'none';
+    if (isBlocksMode) {
+      isBlocksMode = false;
+      if (blkBox) blkBox.style.display = 'none';
+      if (btnBlk) btnBlk.innerText = '🧱 Por bloques';
+    }
+    if (wrap) wrap.style.display = 'none';
     diffBox.style.display = 'block';
     if (btn) btn.innerText = '✏️ Modo Editor';
     isDiffMode = true;
   } else {
-    editor.style.display = 'block';
+    if (wrap) wrap.style.display = 'flex';
     diffBox.style.display = 'none';
     if (btn) btn.innerText = '🔍 Ver Diff';
     isDiffMode = false;
+    syncBox2Backdrop();
+  }
+}
+
+function _parseReportBlocks(txt) {
+  const lines = (txt || '').split('\n');
+  const rx = /^\s*(\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?)\s*[:;\-]?\s*(.*)$/;
+  const headerLines = [];
+  const events = [];
+  lines.forEach((line) => {
+    const m = line.match(rx);
+    if (m) {
+      events.push({
+        time: m[1].replace(/\s+/g, ' '),
+        body: (m[2] || '').trim(),
+      });
+    } else if (!events.length) {
+      headerLines.push(line);
+    } else if (line.trim()) {
+      events[events.length - 1].body += (events[events.length - 1].body ? '\n' : '') + line.trim();
+    }
+  });
+  return { header: headerLines.join('\n').trimEnd(), events };
+}
+
+function _serializeReportBlocks(parsed) {
+  const parts = [];
+  if (parsed.header && parsed.header.trim()) parts.push(parsed.header.trimEnd());
+  (parsed.events || []).forEach((ev) => {
+    const t = (ev.time || '').trim();
+    const b = (ev.body || '').trim();
+    if (!t && !b) return;
+    parts.push((t ? t + ': ' : '') + b);
+  });
+  return parts.join('\n');
+}
+
+function _blockSemaphore(timeStr) {
+  const norm = (timeStr || '').replace(/\s*-\s*/g, '–').trim();
+  const items = (checklistBaselineItems || []).filter((it) => {
+    if (!it.groupKey || it.groupKey === 'Encabezado y Cronología') return false;
+    return it.groupKey === norm || (norm && it.groupKey.startsWith(norm.split('–')[0]));
+  });
+  let pend = 0, crit = 0;
+  items.forEach((it) => {
+    const st = _getItemState(it.id).status;
+    if (st === 'pending') {
+      pend++;
+      if (it.severity === 'critical') crit++;
+    }
+  });
+  if (crit > 0) return { cls: 'blk-crit', label: '🔴 ' + pend + ' pend.' };
+  if (pend > 0) return { cls: 'blk-warn', label: '🟡 ' + pend + ' pend.' };
+  return { cls: 'blk-ok', label: '🟢 Completo' };
+}
+
+function renderBlocksEditor() {
+  const box = $('blocksEditorBox');
+  const ed = $('polishedTextInput');
+  if (!box || !ed) return;
+  const parsed = _parseReportBlocks(ed.value);
+  box.innerHTML = '';
+
+  const syncBack = () => {
+    ed.value = _serializeReportBlocks(parsed);
+    box2Dirty = true;
+    if (isAlignedMode) renderAlignedTable();
+  };
+
+  if (parsed.header || !parsed.events.length) {
+    const hCard = el('div', 'blk-card');
+    const hHead = el('div', 'blk-head');
+    hHead.appendChild(el('span', 'chk-title', '📋 Encabezado del reporte'));
+    hCard.appendChild(hHead);
+    const hTa = el('textarea', 'blk-textarea');
+    hTa.value = parsed.header || '';
+    hTa.placeholder = 'POZO: ...\nFECHA: ...\nFLUIDO: ...';
+    hTa.addEventListener('input', () => {
+      parsed.header = hTa.value;
+      syncBack();
+    });
+    hCard.appendChild(hTa);
+    box.appendChild(hCard);
+  }
+
+  parsed.events.forEach((ev, idx) => {
+    const sem = _blockSemaphore(ev.time);
+    const card = el('div', 'blk-card ' + sem.cls);
+    const head = el('div', 'blk-head');
+    const left = el('div', '');
+    left.style.display = 'flex';
+    left.style.alignItems = 'center';
+    left.style.gap = '8px';
+
+    const tInp = el('input', 'blk-time-input');
+    tInp.type = 'text';
+    tInp.value = ev.time;
+    tInp.title = 'Rango horario (HH:MM - HH:MM)';
+    tInp.addEventListener('input', () => {
+      ev.time = tInp.value;
+      syncBack();
+    });
+    left.appendChild(tInp);
+    left.appendChild(el('span', 'chk-group-stats', sem.label));
+    head.appendChild(left);
+
+    const right = el('div', '');
+    right.style.display = 'flex';
+    right.style.gap = '4px';
+    const btnVal = el('button', 'chk-act-btn', '🔄 Validar');
+    btnVal.type = 'button';
+    btnVal.onclick = () => reauditBox2();
+    right.appendChild(btnVal);
+
+    const btnDel = el('button', 'chk-act-btn chk-act-dismiss', '✕');
+    btnDel.type = 'button';
+    btnDel.title = 'Eliminar este bloque';
+    btnDel.onclick = () => {
+      _armConfirmButton(btnDel, '¿Borrar?', () => {
+        parsed.events.splice(idx, 1);
+        syncBack();
+        renderBlocksEditor();
+      });
+    };
+    right.appendChild(btnDel);
+    head.appendChild(right);
+    card.appendChild(head);
+
+    const ta = el('textarea', 'blk-textarea');
+    ta.value = ev.body;
+    ta.addEventListener('input', () => {
+      ev.body = ta.value;
+      syncBack();
+    });
+    card.appendChild(ta);
+    box.appendChild(card);
+  });
+
+  const addBtn = el('button', 'blk-add-btn', '➕ Agregar bloque horario');
+  addBtn.type = 'button';
+  addBtn.onclick = () => {
+    let nextFrom = ($('periodStartInput') || {}).value || '00:00';
+    if (parsed.events.length) {
+      const lastT = parsed.events[parsed.events.length - 1].time;
+      const m = lastT.match(/-\s*(\d{1,2}:\d{2})/);
+      if (m) nextFrom = m[1];
+    }
+    const endLimit = ($('periodEndInput') || {}).value || '24:00';
+    parsed.events.push({ time: nextFrom + ' - ' + endLimit, body: '' });
+    syncBack();
+    renderBlocksEditor();
+    const areas = box.querySelectorAll('.blk-textarea');
+    if (areas.length) areas[areas.length - 1].focus();
+  };
+  box.appendChild(addBtn);
+}
+
+function toggleBlocksMode() {
+  const wrap = $('box2EditorWrap') || $('polishedTextInput');
+  const diffBox = $('diffViewBox');
+  const blkBox = $('blocksEditorBox');
+  const btn = $('btnToggleBlocks');
+  const btnDiff = $('btnToggleDiff');
+  if (!blkBox || !wrap) return;
+  if (!isBlocksMode) {
+    if (isDiffMode) {
+      isDiffMode = false;
+      if (diffBox) diffBox.style.display = 'none';
+      if (btnDiff) btnDiff.innerText = '🔍 Ver Diff';
+    }
+    renderBlocksEditor();
+    wrap.style.display = 'none';
+    blkBox.style.display = 'flex';
+    if (btn) btn.innerText = '📄 Texto completo';
+    isBlocksMode = true;
+  } else {
+    wrap.style.display = 'flex';
+    blkBox.style.display = 'none';
+    if (btn) btn.innerText = '🧱 Por bloques';
+    isBlocksMode = false;
+    syncBox2Backdrop();
   }
 }
 
 function focusNextPlaceholder() {
   const editor = $('polishedTextInput');
   if (isDiffMode) toggleDiffMode();
+  if (isBlocksMode) toggleBlocksMode();
   editor.focus();
   const text = editor.value;
   const regex = /\[[^\]\r\n]+\]/g;
@@ -476,8 +1997,11 @@ function focusNextPlaceholder() {
     editor.setSelectionRange(match.index, match.index + match[0].length);
     const line = text.substring(0, match.index).split('\n').length;
     editor.scrollTop = Math.max(0, (line - 3) * 20);
+    syncBox2Backdrop();
+    maybeShowBlankPopover(editor, $('box2Backdrop'), true);
   } else {
-    alert('✅ No quedan campos pendientes.');
+    hideBlankPopover(false);
+    showToast('✅ No quedan campos pendientes.');
   }
 }
 
@@ -491,23 +2015,25 @@ async function runStage2Translate() {
   const out = $('englishOutputBox');
 
   if (!text) {
-    alert('Primero audite y complete el reporte en la Caja 2.');
+    showToast('Primero audite y complete el reporte en la Caja 2.');
     return;
   }
   const pendingMatches = text.match(/\[completar:[^\]]+\]/gi) || [];
-  if (pendingMatches.length) {
-    const proceed = confirm(
-      'Todavía quedan ' + pendingMatches.length + ' campo(s) [completar: ...] sin llenar en la Caja 2.\n\n' +
-      '• Aceptar: Traducir de todas formas.\n' +
-      '• Cancelar: Volver para completarlos ahora.'
-    );
-    if (!proceed) {
-      focusNextPlaceholder();
-      return;
-    }
+  if (pendingMatches.length && !(btn && btn.dataset.confirming === '1')) {
+    _armConfirmButton(btn, '¿Traducir con ' + pendingMatches.length + ' pendientes?', runStage2Translate);
+    return;
+  }
+  if (btn && btn.dataset.confirming === '1') {
+    if (btn._confirmTimer) clearTimeout(btn._confirmTimer);
+    btn.dataset.confirming = '';
+    btn.classList.remove('chk-act-confirming');
   }
   if (btn) { btn.disabled = true; btn.classList.remove('btn-pulse'); btn.innerText = '⏳ Traduciendo...'; }
-  out.innerText = '⏳ Traduciendo con el proveedor seleccionado...';
+  out.value = '⏳ Traduciendo con el proveedor seleccionado...';
+
+  const style = ($('translationStyleSelect') || {}).value || 'iadc';
+  const disc = (($('disciplineSelect') || {}).value) ||
+    (window.latestAuditData && window.latestAuditData.detected_discipline && window.latestAuditData.detected_discipline.code) || null;
 
   try {
     const res = await fetch('/api/translate', {
@@ -518,11 +2044,15 @@ async function runStage2Translate() {
         well_name: well,
         api_key: getClientApiKey(),
         provider: getClientProvider(),
+        discipline: disc,
+        style: style,
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Error del servidor');
-    out.innerText = data.english_iadc || '';
+    out.value = data.english_iadc || '';
+    _captureTranslationSnapshot(text);
+    syncBox4Backdrop();
     if (isAlignedMode) renderAlignedTable();
 
     const engine = $('translationEngineBadge');
@@ -531,38 +2061,69 @@ async function runStage2Translate() {
       engine.style.color = (data.engine_source || '').toLowerCase().includes('offline') ? 'var(--amber)' : 'var(--emerald)';
     }
 
-    const q = data.translation_qaqc || {};
-    const statusBadge = $('translationAuditBadge');
-    const parityBadge = $('dataParityBadge');
-    if (statusBadge) {
-      const map = {
-        VERIFICADO: ['badge-emerald', '✓ Verificado'],
-        REVISAR_ESPANOL: ['badge-crimson', '✗ Español residual'],
-        REVISAR_DATOS: ['badge-amber', '⚠ Faltan datos'],
-        REVISAR_SIGLAS: ['badge-amber', '⚠ Faltan siglas'],
-        BORRADOR_OFFLINE: ['badge-crimson', 'Borrador offline'],
-      };
-      const cfg = map[q.status] || ['badge-cyan', q.status || 'Sin verificar'];
-      statusBadge.style.display = 'inline-block';
-      statusBadge.className = 'badge ' + cfg[0];
-      statusBadge.innerText = cfg[1];
-    }
-    if (parityBadge) {
-      parityBadge.style.display = 'inline-block';
-      parityBadge.className = 'badge ' + ((q.data_parity_pct || 0) >= 95 ? 'badge-cyan' : 'badge-amber');
-      parityBadge.innerText = 'Números ' + (q.data_parity_pct || 0) + '% · Siglas ' + (q.acronym_pct || 0) + '%';
-    }
-
-    if (q.findings && q.findings.length) {
-      renderFindings(q.findings, true, false);
-      const badge = $('findingsCountBadge');
-      if (badge) badge.innerText = 'Traducción: ' + q.findings.length + ' avisos';
-    }
+    _renderTranslationQaqc(data.translation_qaqc || {});
+    captureActiveTabState();
   } catch (err) {
-    out.innerText = '❌ ' + err.message;
-    alert('Error al traducir: ' + err.message);
+    out.value = '❌ ' + err.message;
+    showToast('Error al traducir: ' + err.message);
   } finally {
     if (btn) { btn.disabled = false; btn.innerText = '🚀 2. Traducir a Inglés IADC'; }
+  }
+}
+
+function _renderTranslationQaqc(q) {
+  latestEnglishFlaggedTokens = Array.isArray(q && q.flagged_tokens) ? q.flagged_tokens : [];
+  syncBox4Backdrop();
+  const statusBadge = $('translationAuditBadge');
+  const parityBadge = $('dataParityBadge');
+  if (statusBadge) {
+    const map = {
+      VERIFICADO: ['badge-emerald', '✓ Verificado'],
+      REVISAR_ESPANOL: ['badge-crimson', '✗ Español residual'],
+      REVISAR_DATOS: ['badge-amber', '⚠ Faltan datos'],
+      REVISAR_SIGLAS: ['badge-amber', '⚠ Faltan siglas'],
+      BORRADOR_OFFLINE: ['badge-crimson', 'Borrador offline'],
+    };
+    const cfg = map[q.status] || ['badge-cyan', q.status || 'Sin verificar'];
+    statusBadge.style.display = 'inline-block';
+    statusBadge.className = 'badge ' + cfg[0];
+    statusBadge.innerText = cfg[1];
+  }
+  if (parityBadge) {
+    parityBadge.style.display = 'inline-block';
+    parityBadge.className = 'badge ' + ((q.data_parity_pct || 0) >= 95 ? 'badge-cyan' : 'badge-amber');
+    parityBadge.innerText = 'Números ' + (q.data_parity_pct || 0) + '% · Siglas ' + (q.acronym_pct || 0) + '%';
+  }
+  if (q.findings && q.findings.length) {
+    renderFindings(q.findings, true, false);
+    const badge = $('findingsCountBadge');
+    if (badge) badge.innerText = 'Traducción: ' + q.findings.length + ' avisos';
+  }
+}
+
+async function verifyEnglishBox() {
+  const es = ($('polishedTextInput') || {}).value || '';
+  const en = ($('englishOutputBox') || {}).value || '';
+  if (!es.trim() || !en.trim()) {
+    showToast('Necesita texto en español (Caja 2) y en inglés (Caja 4) para verificar.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/translate/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ spanish_text: es, english_text: en }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al verificar');
+    _renderTranslationQaqc(data.translation_qaqc || {});
+    const notice = $('copyConfirmNotice');
+    if (notice) {
+      notice.innerText = '✓ QA/QC actualizado';
+      setTimeout(() => { notice.innerText = ''; }, 3000);
+    }
+  } catch (e) {
+    showToast('Error al verificar QA/QC: ' + e.message);
   }
 }
 
@@ -577,11 +2138,61 @@ function _parseTimedLines(txt) {
   return rows;
 }
 
+function _captureTranslationSnapshot(spanishText) {
+  translatedSpanishSnapshot = {};
+  _parseTimedLines(spanishText || '').forEach((r) => {
+    translatedSpanishSnapshot[r.time] = r.body;
+  });
+}
+
+async function retranslateAlignedRow(timeKey, esBody, btn) {
+  const well = ($('wellNameInput') || {}).value.trim() || 'Yopo-1';
+  const esLine = timeKey + ': ' + esBody;
+  const outEl = $('englishOutputBox');
+  if (!outEl) return;
+  if (btn) { btn.disabled = true; btn.innerText = '⏳'; }
+  try {
+    const res = await fetch('/api/translate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        polished_spanish: esLine,
+        well_name: well,
+        api_key: getClientApiKey(),
+        provider: getClientProvider(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Error al re-traducir');
+    const newEnLine = (data.english_iadc || '').trim().split('\n')[0] || '';
+    const enRows = _parseTimedLines(outEl.value);
+    let updated = false;
+    const newLines = enRows.map((r) => {
+      if (r.time === timeKey) {
+        updated = true;
+        return newEnLine.startsWith(timeKey) ? newEnLine : timeKey + ': ' + newEnLine.replace(/^\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\s*[:;\-]?\s*/, '');
+      }
+      return r.time + ': ' + r.body;
+    });
+    if (!updated && newEnLine) newLines.push(newEnLine);
+    outEl.value = newLines.join('\n');
+    translatedSpanishSnapshot[timeKey] = esBody;
+    syncBox4Backdrop();
+    renderAlignedTable();
+    verifyEnglishBox();
+    captureActiveTabState();
+  } catch (e) {
+    showToast('Error al re-traducir fila: ' + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = '🔄'; }
+  }
+}
+
 function renderAlignedTable() {
   const box = $('alignedViewBox');
   if (!box) return;
   const esRows = _parseTimedLines(($('polishedTextInput') || {}).value || '');
-  const enRows = _parseTimedLines(($('englishOutputBox') || {}).innerText || '');
+  const enRows = _parseTimedLines(($('englishOutputBox') || {}).value || '');
   box.innerHTML = '';
 
   if (!enRows.length) {
@@ -594,7 +2205,7 @@ function renderAlignedTable() {
   const table = el('table', 'aligned-table');
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
-  ['Hora', 'Español (Caja 2)', 'Inglés IADC (Caja 4)'].forEach((h) => hr.appendChild(el('th', '', h)));
+  ['Hora', 'Español (Caja 2)', 'Inglés IADC (Caja 4)', 'Acciones'].forEach((h) => hr.appendChild(el('th', '', h)));
   thead.appendChild(hr);
   table.appendChild(thead);
 
@@ -603,10 +2214,35 @@ function renderAlignedTable() {
   for (let i = 0; i < count; i++) {
     const es = esRows[i];
     const en = (es && enByTime[es.time]) ? { time: es.time, body: enByTime[es.time] } : enRows[i];
+    const isStale = !!(es && translatedSpanishSnapshot[es.time] !== undefined && translatedSpanishSnapshot[es.time] !== es.body);
     const tr = document.createElement('tr');
-    tr.appendChild(el('td', 'aligned-time', (es && es.time) || (en && en.time) || '—'));
+    if (isStale) tr.className = 'aligned-row-stale';
+    const tdTime = el('td', 'aligned-time', (es && es.time) || (en && en.time) || '—');
+    if (isStale) {
+      const tag = el('div', '', '⚠ editado');
+      tag.style.fontSize = '0.64rem';
+      tag.style.color = 'var(--amber)';
+      tdTime.appendChild(tag);
+    }
+    tr.appendChild(tdTime);
     tr.appendChild(el('td', '', (es && es.body) || '—'));
     tr.appendChild(el('td', '', (en && en.body) || '—'));
+    const tdBtn = document.createElement('td');
+    tdBtn.style.whiteSpace = 'nowrap';
+    if (es) {
+      const rBtn = el('button', 'aligned-retranslate-btn', isStale ? '🔄 Actualizar' : '🔄');
+      rBtn.title = 'Re-traducir solo este bloque horario';
+      rBtn.style.marginRight = '4px';
+      rBtn.addEventListener('click', () => retranslateAlignedRow(es.time, es.body, rBtn));
+      tdBtn.appendChild(rBtn);
+    }
+    if (es && en) {
+      const b = el('button', 'aligned-save-btn', '⭐');
+      b.title = 'Guardar solo esta operación en la Memoria Dorada';
+      b.addEventListener('click', () => saveRowToGoldenMemory(es.time + ': ' + es.body, en.time + ': ' + en.body));
+      tdBtn.appendChild(b);
+    }
+    tr.appendChild(tdBtn);
     tbody.appendChild(tr);
   }
   table.appendChild(tbody);
@@ -614,19 +2250,20 @@ function renderAlignedTable() {
 }
 
 function toggleAlignedView() {
-  const out = $('englishOutputBox');
+  const wrap = $('box4EditorWrap') || $('englishOutputBox');
   const aligned = $('alignedViewBox');
   const btn = $('btnToggleAligned');
-  if (!out || !aligned) return;
+  if (!wrap || !aligned) return;
   if (!isAlignedMode) {
     renderAlignedTable();
-    out.style.display = 'none';
+    wrap.style.display = 'none';
     aligned.style.display = 'block';
     if (btn) btn.innerText = '📄 Solo Inglés';
     isAlignedMode = true;
   } else {
-    out.style.display = 'block';
+    wrap.style.display = wrap.id === 'box4EditorWrap' ? 'flex' : 'block';
     aligned.style.display = 'none';
+    syncBox4Backdrop();
     if (btn) btn.innerText = '🔀 Vista alineada';
     isAlignedMode = false;
   }
@@ -649,8 +2286,8 @@ function copyText(txt) {
 }
 
 function copyEnglishTranslation() {
-  const txt = $('englishOutputBox').innerText.trim();
-  if (!txt || txt.startsWith('Aquí aparecerá') || txt.startsWith('⏳')) return;
+  const txt = ($('englishOutputBox') || {}).value ? $('englishOutputBox').value.trim() : '';
+  if (!txt || txt.startsWith('⏳')) return;
   copyText(txt).then(() => {
     const notice = $('copyConfirmNotice');
     if (notice) {
@@ -663,9 +2300,9 @@ function copyEnglishTranslation() {
 function copyBilingualDOR() {
   const well = $('wellNameInput').value.trim() || 'Well';
   const spanish = $('polishedTextInput').value.trim();
-  const english = $('englishOutputBox').innerText.trim();
+  const english = ($('englishOutputBox') || {}).value ? $('englishOutputBox').value.trim() : '';
   if (!spanish) {
-    alert('Debe procesar al menos el reporte en español.');
+    showToast('Debe procesar al menos el reporte en español.');
     return;
   }
   const body =
@@ -686,51 +2323,103 @@ function copyBilingualDOR() {
   });
 }
 
-async function saveToGoldenMemory() {
-  const spanish = $('polishedTextInput').value.trim();
-  const english = $('englishOutputBox').innerText.trim();
-  if (!spanish) {
-    alert('Primero procese y audite un reporte.');
-    return;
-  }
-  const name = prompt('Nombre de la operación (ej. Asentamiento HMBP 7"):', 'Operación estándar');
-  if (!name) return;
+let _pendingMemoryPayload = null;
+
+function openSaveMemoryModal(esText, enText, tipText) {
+  _pendingMemoryPayload = {
+    category: 'well_intervention',
+    spanish_exemplar: esText,
+    english_iadc: enText,
+    learning_tip: tipText || '',
+  };
+  const inp = $('saveMemoryOpInput');
+  if (inp) inp.value = 'Operación estándar';
+  const m = $('saveMemoryModal');
+  if (m) m.style.display = 'flex';
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+async function confirmSaveGoldenMemory() {
+  if (!_pendingMemoryPayload) return;
+  const inp = $('saveMemoryOpInput');
+  const name = (inp && inp.value.trim()) || 'Operación estándar';
+  const payload = Object.assign({}, _pendingMemoryPayload, { operation: name });
+  closeModal('saveMemoryModal');
+  _pendingMemoryPayload = null;
   try {
     const res = await fetch('/api/memory/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        category: 'well_intervention',
-        operation: name,
-        spanish_exemplar: spanish,
-        english_iadc: english,
-        learning_tip: (window.latestAuditData && window.latestAuditData.learning_tips || []).join(' | '),
-      }),
+      body: JSON.stringify(payload),
     });
     const d = await res.json();
-    alert(d.success ? '⭐ Ejemplo guardado.' : 'No se pudo guardar el ejemplo.');
+    showToast(d.success ? '⭐ Ejemplo guardado en la Memoria Dorada.' : 'No se pudo guardar el ejemplo.', d.success ? 'success' : 'error');
   } catch (e) {
-    alert('Error al guardar: ' + e.message);
+    showToast('Error al guardar: ' + e.message, 'error');
   }
+}
+
+function saveRowToGoldenMemory(esLine, enLine) {
+  openSaveMemoryModal(esLine, enLine, 'Ejemplo granular guardado desde vista alineada.');
+}
+
+function saveToGoldenMemory() {
+  const spanish = $('polishedTextInput').value.trim();
+  const english = ($('englishOutputBox') || {}).value ? $('englishOutputBox').value.trim() : '';
+  if (!spanish) {
+    showToast('Primero procese y audite un reporte.', 'warning');
+    return;
+  }
+  const tip = (window.latestAuditData && window.latestAuditData.learning_tips || []).join(' | ');
+  openSaveMemoryModal(spanish, english, tip);
 }
 
 
 /* ------------------------------------------------------------------ */
-/* Historial y exportación                                             */
+/* Historial, exportación, contexto de pozo y memoria                  */
 /* ------------------------------------------------------------------ */
+function setActiveReportId(id) {
+  activeReportId = id || null;
+  const btnUpd = $('btnUpdateReport');
+  const btnDel = $('btnDeleteReport');
+  if (btnUpd) {
+    btnUpd.style.display = activeReportId ? 'inline-flex' : 'none';
+    if (activeReportId) btnUpd.innerText = '💾 Actualizar #' + activeReportId;
+  }
+  if (btnDel) btnDel.style.display = activeReportId ? 'inline-flex' : 'none';
+}
+
 function currentPayload() {
   const d = window.latestAuditData || {};
   const comp = d.completeness || {};
   const meta = (d.period && d.period.meta) || {};
+  const statusMap = {};
+  (checklistBaselineItems || []).forEach((it) => {
+    const st = _getItemState(it.id);
+    const label = st.status === 'done'
+      ? (st.auto ? 'Auto-verificado' : 'Resuelto')
+      : st.status === 'dismissed'
+        ? 'Descartado: ' + (st.reason || 'N/A')
+        : 'Pendiente';
+    if (it.rawFinding && it.rawFinding.message) {
+      statusMap[it.rawFinding.message] = label;
+    }
+  });
+  const enrichedFindings = (d.agent_findings || []).map((f) =>
+    Object.assign({}, f, { review_status: statusMap[f.message] || (f.applied ? 'Auto-aplicado' : 'Pendiente') })
+  );
   return {
     well: ($('wellNameInput') || {}).value || 'Well',
     report_date: meta.fecha || null,
     period_start: ($('periodStartInput') || {}).value || '00:00',
     period_end: ($('periodEndInput') || {}).value || '24:00',
+    raw_text: ($('rawTextInput') || {}).value || '',
     spanish: ($('polishedTextInput') || {}).value || '',
-    english: ($('englishOutputBox') || {}).innerText.trim(),
-    findings: d.agent_findings || [],
+    english: (($('englishOutputBox') || {}).value || '').trim(),
+    findings: enrichedFindings,
     completeness: comp.score || 0,
+    completeness_data: comp,
+    checklist_state: checklistState,
     operations: comp.by_operation || [],
   };
 }
@@ -738,7 +2427,7 @@ function currentPayload() {
 async function saveReport() {
   const payload = currentPayload();
   if (!payload.spanish.trim()) {
-    alert('No hay reporte en español para guardar.');
+    showToast('No hay reporte en español para guardar.');
     return;
   }
   try {
@@ -749,15 +2438,60 @@ async function saveReport() {
     });
     const d = await res.json();
     if (!res.ok) throw new Error(d.error || 'No se pudo guardar');
+    setActiveReportId(d.id);
     const notice = $('copyConfirmNotice');
     if (notice) {
       notice.innerText = '💾 Guardado #' + d.id;
       setTimeout(() => { notice.innerText = ''; }, 3000);
     }
     await loadHistory(d.id);
+    loadWellSuggestions();
   } catch (e) {
-    alert('Error al guardar: ' + e.message);
+    showToast('Error al guardar: ' + e.message);
   }
+}
+
+async function updateCurrentReport() {
+  if (!activeReportId) return saveReport();
+  const payload = currentPayload();
+  if (!payload.spanish.trim()) {
+    showToast('No hay reporte en español para actualizar.');
+    return;
+  }
+  try {
+    const res = await fetch('/api/report/' + activeReportId, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const d = await res.json();
+    if (!res.ok || !d.ok) throw new Error(d.error || 'No se pudo actualizar');
+    const notice = $('copyConfirmNotice');
+    if (notice) {
+      notice.innerText = '💾 Actualizado #' + activeReportId;
+      setTimeout(() => { notice.innerText = ''; }, 3000);
+    }
+    await loadHistory(activeReportId);
+  } catch (e) {
+    showToast('Error al actualizar: ' + e.message);
+  }
+}
+
+async function deleteSelectedReport() {
+  if (!activeReportId) return;
+  _armConfirmButton($('btnDeleteReport'), '¿Eliminar #' + activeReportId + '?', async () => {
+    try {
+      const res = await fetch('/api/report/' + activeReportId, { method: 'DELETE' });
+      const d = await res.json();
+      if (!d.ok) throw new Error('No se pudo eliminar');
+      setActiveReportId(null);
+      await loadHistory('');
+      const notice = $('gapNoticeText');
+      if (notice) notice.innerHTML = '<span style="color:var(--text-muted)">🗑️ Reporte eliminado del historial.</span>';
+    } catch (e) {
+      showToast('Error al eliminar: ' + e.message);
+    }
+  });
 }
 
 async function loadHistory(selectId) {
@@ -766,7 +2500,7 @@ async function loadHistory(selectId) {
   try {
     const res = await fetch('/api/reports');
     const d = await res.json();
-    const keep = selectId || sel.value;
+    const keep = selectId !== undefined ? selectId : sel.value;
     sel.innerHTML = '<option value="">— reportes guardados —</option>';
     (d.reports || []).forEach((r) => {
       const o = document.createElement('option');
@@ -781,21 +2515,66 @@ async function loadHistory(selectId) {
 
 async function loadSelectedReport() {
   const id = ($('historySelect') || {}).value;
-  if (!id) return;
+  if (!id) {
+    setActiveReportId(null);
+    return;
+  }
+  const hasWork = (($('rawTextInput') || {}).value || '').trim() || (($('polishedTextInput') || {}).value || '').trim();
+  if (hasWork && activeReportId !== Number(id)) {
+    createNewTab({}, true);
+  }
   try {
     const res = await fetch('/api/report/' + id);
     const r = await res.json();
     if (!res.ok) throw new Error(r.error || 'Reporte no encontrado');
+    setActiveReportId(r.id);
     $('wellNameInput').value = r.well || 'Yopo-1';
     $('periodStartInput').value = r.period_start || '00:00';
     $('periodEndInput').value = r.period_end || '24:00';
+    $('rawTextInput').value = r.raw_text || r.spanish || '';
     $('polishedTextInput').value = r.spanish || '';
-    $('englishOutputBox').innerText = r.english || '';
+    syncBox2Backdrop();
+    $('englishOutputBox').value = r.english || '';
+    if (r.english) _captureTranslationSnapshot(r.spanish || '');
+    else translatedSpanishSnapshot = {};
+    latestEnglishFlaggedTokens = [];
+    syncBox4Backdrop();
+    box2Dirty = false;
+    if (isBlocksMode) renderBlocksEditor();
+    if (isAlignedMode) renderAlignedTable();
+
+    const comp = (r.completeness_data && r.completeness_data.score !== undefined)
+      ? r.completeness_data
+      : { score: r.completeness || 0, level: (r.completeness || 0) >= 85 ? 'Listo para entregar' : 'En revisión', missing_required: [], by_operation: [] };
+
     window.latestAuditData = {
       agent_findings: r.findings || [],
-      completeness: { score: r.completeness || 0 },
+      completeness: comp,
     };
-    renderFindings(r.findings || [], false, true);
+
+    $('tierLabel').innerText = (comp.level || 'Guardado') + ' · ' + (comp.score || 0) + '%';
+    $('tierLabel').style.color = (comp.score || 0) >= 85 ? 'var(--emerald)' : (comp.score || 0) >= 65 ? '#38BDF8' : 'var(--amber)';
+    const bar = $('maturityProgressBar');
+    bar.style.width = (comp.score || 0) + '%';
+    bar.style.background = (comp.score || 0) >= 85 ? 'var(--emerald)' : (comp.score || 0) >= 65 ? '#38BDF8' : 'var(--amber)';
+
+    const bal = $('timeBalanceBadge');
+    if (bal) {
+      bal.innerText = 'Lapso ' + (r.period_start || '00:00') + '–' + (r.period_end || '24:00');
+      bal.className = 'badge badge-cyan';
+    }
+    setChip('pfHoursChip', 'pf-ok', '⏱️ Lapso: ' + (r.period_start || '00:00') + '–' + (r.period_end || '24:00'));
+    setChip('pfNormsChip', (comp.score || 0) >= 85 ? 'pf-ok' : 'pf-warn', '📏 Completitud: ' + (comp.score || 0) + '%');
+    const missing = comp.missing_required || [];
+    setChip('pfBlanksChip', missing.length ? 'pf-warn' : 'pf-ok',
+      missing.length ? '✍️ Faltan: ' + missing.length + ' campos' : '✍️ Campos obligatorios completos');
+
+    checklistState = r.checklist_state || {};
+    _syncChecklistItems(r.findings || [], comp, r.spanish || '', false);
+    // Restaurar estados guardados del historial
+    if (r.checklist_state) checklistState = r.checklist_state;
+    renderChecklistBoard();
+
     const notice = $('gapNoticeText');
     if (notice) {
       notice.innerHTML = '<span style="color:var(--cyan);font-weight:600;">📂 Reporte #' + r.id +
@@ -803,15 +2582,203 @@ async function loadSelectedReport() {
     }
     const badge = $('findingsCountBadge');
     if (badge) badge.innerText = (r.findings || []).length + ' hallazgos';
+    refreshWellContextBadge();
+    captureActiveTabState();
   } catch (e) {
-    alert('Error al abrir el reporte: ' + e.message);
+    showToast('Error al abrir el reporte: ' + e.message);
+  }
+}
+
+async function loadWellSuggestions() {
+  const dl = $('wellSuggestions');
+  if (!dl) return;
+  try {
+    const res = await fetch('/api/wells');
+    const d = await res.json();
+    dl.innerHTML = '<option value="Aislado"></option>';
+    (d.wells || []).forEach((w) => {
+      const opt = document.createElement('option');
+      opt.value = w;
+      dl.appendChild(opt);
+    });
+  } catch (e) {}
+}
+
+async function loadDisciplinesList() {
+  const sel = $('disciplineSelect');
+  if (!sel) return;
+  try {
+    const res = await fetch('/api/disciplines');
+    const d = await res.json();
+    sel.innerHTML = '<option value="">🧭 Disciplina: Auto</option>';
+    (d.disciplines || []).forEach((item) => {
+      const opt = document.createElement('option');
+      opt.value = item.code;
+      opt.textContent = item.label;
+      sel.appendChild(opt);
+    });
+  } catch (e) {}
+}
+
+async function onDisciplineChange() {
+  const sel = $('disciplineSelect');
+  const val = sel ? sel.value : '';
+  const text = ($('polishedTextInput') || {}).value.trim() || ($('rawTextInput') || {}).value.trim();
+  if (!text) return;
+  const baseline = ($('rawTextInput') || {}).value || '';
+  await _executeAudit(text, false, $('btnReauditBox2'), '⏳ Validando...', '🔄 Re-auditar', {
+    persistWellState: false,
+    preserveAi: true,
+    keepDisciplineOverride: true,
+    disciplineOverride: val || null,
+    baselineText: baseline.trim() ? baseline : null,
+  });
+}
+
+async function refreshWellContextBadge() {
+  const well = ($('wellNameInput') || {}).value.trim();
+  const btn = $('btnWellContext');
+  if (!well || !btn) return;
+  try {
+    const res = await fetch('/api/well/' + encodeURIComponent(well) + '/state');
+    const d = await res.json();
+    const hasCtx = !!(d.profile || d.state);
+    btn.style.borderColor = hasCtx ? 'rgba(0, 210, 180, 0.5)' : 'var(--border)';
+    btn.innerText = hasCtx ? '🧭✓' : '🧭';
+  } catch (e) {}
+}
+
+function closeModal(id) {
+  const m = $(id);
+  if (m) m.style.display = 'none';
+}
+
+async function openWellContextModal() {
+  const well = ($('wellNameInput') || {}).value.trim() || 'Yopo-1';
+  $('modalWellTitle').innerText = well;
+  $('wellContextBody').innerText = 'Cargando...';
+  $('wellContextModal').style.display = 'flex';
+  try {
+    const res = await fetch('/api/well/' + encodeURIComponent(well) + '/state');
+    const d = await res.json();
+    const body = $('wellContextBody');
+    body.innerHTML = '';
+
+    const addSection = (title, obj) => {
+      body.appendChild(el('div', 'chk-title', title));
+      if (!obj) {
+        body.appendChild(el('div', 'chk-hint', 'Sin datos registrados.'));
+        return;
+      }
+      const grid = el('div', 'kv-grid');
+      Object.entries(obj).forEach(([k, v]) => {
+        if (v === null || v === undefined || v === '') return;
+        grid.appendChild(el('div', 'kv-k', k));
+        grid.appendChild(el('div', 'kv-v', String(v)));
+      });
+      body.appendChild(grid);
+    };
+
+    addSection('Perfil de Pozo (data/well_profiles.json)', d.profile);
+    addSection('Estado Vivo Heredado (entre turnos)', d.state);
+
+    if (d.state) {
+      const btnReset = el('button', 'btn btn-ghost', '🗑️ Reiniciar estado vivo de ' + well);
+      btnReset.style.color = '#F87171';
+      btnReset.onclick = () => {
+        _armConfirmButton(btnReset, '¿Confirmar reinicio?', async () => {
+          await fetch('/api/well/' + encodeURIComponent(well) + '/state', { method: 'DELETE' });
+          closeModal('wellContextModal');
+          refreshWellContextBadge();
+        });
+      };
+      body.appendChild(btnReset);
+    }
+  } catch (e) {
+    $('wellContextBody').innerText = 'Error al cargar: ' + e.message;
+  }
+}
+
+async function startNextShift() {
+  const well = ($('wellNameInput') || {}).value.trim() || 'Yopo-1';
+  const execNextShift = async () => {
+    let nextStart = '00:00';
+    try {
+      const res = await fetch('/api/well/' + encodeURIComponent(well) + '/state');
+      const d = await res.json();
+      if (d.last_report && d.last_report.period_end) {
+        nextStart = d.last_report.period_end === '24:00' ? '00:00' : d.last_report.period_end;
+      }
+    } catch (e) {}
+
+    setActiveReportId(null);
+    if ($('historySelect')) $('historySelect').value = '';
+    $('periodStartInput').value = nextStart;
+    $('periodEndInput').value = '24:00';
+    $('rawTextInput').value = 'POZO: ' + well + '\nFECHA: ' + new Date().toISOString().slice(0, 10) + '\n\n' + nextStart + ' - ';
+    $('polishedTextInput').value = '';
+    syncBox2Backdrop();
+    $('englishOutputBox').value = '';
+    translatedSpanishSnapshot = {};
+    latestEnglishFlaggedTokens = [];
+    syncBox4Backdrop();
+    $('findingsListContainer').innerHTML = '';
+    box2Dirty = false;
+    lastAiFindings = [];
+    lastAiTips = [];
+    checklistState = {};
+    checklistBaselineItems = [];
+    if ($('chkFilterBar')) $('chkFilterBar').style.display = 'none';
+    const notice = $('gapNoticeText');
+    if (notice) notice.innerHTML = '<span style="color:var(--emerald);font-weight:600;">⏭️ Nuevo turno listo para ' + well + ' desde ' + nextStart + '.</span>';
+    $('rawTextInput').focus();
+  };
+  if (box2Dirty) {
+    _armConfirmButton($('btnNextShift'), '¿Descartar cambios?', execNextShift);
+    return;
+  }
+  await execNextShift();
+}
+
+async function openMemoryModal() {
+  $('memoryModal').style.display = 'flex';
+  const body = $('memoryModalBody');
+  body.innerText = 'Cargando ejemplos...';
+  try {
+    const res = await fetch('/api/memory');
+    const items = await res.json();
+    body.innerHTML = '';
+    if (!items || !items.length) {
+      body.appendChild(el('div', 'chk-hint', 'No hay ejemplos guardados en la Memoria Dorada.'));
+      return;
+    }
+    items.forEach((m) => {
+      const card = el('div', 'mem-item');
+      const head = el('div', 'mem-item-head');
+      head.appendChild(el('span', '', (m.id || '') + ' · ' + (m.operation || 'Operación')));
+      const del = el('button', 'btn btn-ghost btn-compact', '🗑️');
+      del.style.color = '#F87171';
+      del.onclick = () => {
+        _armConfirmButton(del, '¿Eliminar?', async () => {
+          await fetch('/api/memory/' + encodeURIComponent(m.id), { method: 'DELETE' });
+          openMemoryModal();
+        });
+      };
+      head.appendChild(del);
+      card.appendChild(head);
+      if (m.spanish_exemplar) card.appendChild(el('div', 'mem-item-pre', 'ES: ' + m.spanish_exemplar));
+      if (m.english_iadc) card.appendChild(el('div', 'mem-item-pre', 'EN: ' + m.english_iadc));
+      body.appendChild(card);
+    });
+  } catch (e) {
+    body.innerText = 'Error al cargar memoria: ' + e.message;
   }
 }
 
 async function exportReport(fmt) {
   const payload = currentPayload();
   if (!payload.spanish.trim()) {
-    alert('Procese un reporte antes de exportar.');
+    showToast('Procese un reporte antes de exportar.');
     return;
   }
   try {
@@ -834,8 +2801,247 @@ async function exportReport(fmt) {
     a.remove();
     URL.revokeObjectURL(url);
   } catch (e) {
-    alert('Error al exportar: ' + e.message);
+    showToast('Error al exportar: ' + e.message);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Pestañas de trabajo + Auto-guardado en localStorage                 */
+/* ------------------------------------------------------------------ */
+function _newEmptyTab(patch) {
+  return Object.assign({
+    id: 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    well: 'Aislado',
+    periodStart: '00:00',
+    periodEnd: '24:00',
+    auditMode: 'auto',
+    disciplineOverride: '',
+    translationStyle: 'iadc',
+    rawText: '',
+    polishedText: '',
+    englishText: '',
+    latestAuditData: null,
+    checklistState: {},
+    translatedSpanishSnapshot: {},
+    activeReportId: null,
+    box2Dirty: false,
+    lastAiFindings: [],
+    lastAiTips: [],
+    historyVal: '',
+  }, patch || {});
+}
+
+function _tabLabel(tab) {
+  const w = (tab.well || '').trim();
+  if (w && w.toLowerCase() !== 'aislado') {
+    const span = (tab.periodStart && tab.periodStart !== '00:00') ? (' · ' + tab.periodStart) : '';
+    return w + span;
+  }
+  const src = (tab.rawText || tab.polishedText || '').trim();
+  if (src) {
+    const lines = src.split('\n').map((s) => s.trim()).filter((s) => s && !/^(pozo|fecha|equipo|operadora|fluido|d[ií]a)\s*:/i.test(s));
+    const first = (lines[0] || src).replace(/^\d{1,2}:\d{2}\s*(?:-\s*\d{1,2}:\d{2})?\s*[:;\-]?\s*/, '');
+    return first.slice(0, 22) + (first.length > 22 ? '…' : '');
+  }
+  return 'Nueva nota';
+}
+
+function saveTabsToStorage() {
+  try {
+    localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify({ activeTabId, tabs: workspaceTabs }));
+  } catch (e) {}
+}
+
+function captureActiveTabState() {
+  if (_restoringTab || !activeTabId) return;
+  const tab = workspaceTabs.find((t) => t.id === activeTabId);
+  if (!tab) return;
+  tab.well = ($('wellNameInput') || {}).value || 'Aislado';
+  tab.periodStart = ($('periodStartInput') || {}).value || '00:00';
+  tab.periodEnd = ($('periodEndInput') || {}).value || '24:00';
+  tab.auditMode = ($('auditModeSelect') || {}).value || 'auto';
+  tab.disciplineOverride = ($('disciplineSelect') || {}).value || '';
+  tab.translationStyle = ($('translationStyleSelect') || {}).value || 'iadc';
+  tab.rawText = ($('rawTextInput') || {}).value || '';
+  tab.polishedText = ($('polishedTextInput') || {}).value || '';
+  tab.englishText = ($('englishOutputBox') || {}).value || '';
+  tab.latestAuditData = window.latestAuditData || null;
+  tab.checklistState = checklistState || {};
+  tab.translatedSpanishSnapshot = translatedSpanishSnapshot || {};
+  tab.activeReportId = activeReportId || null;
+  tab.box2Dirty = !!box2Dirty;
+  tab.lastAiFindings = lastAiFindings || [];
+  tab.lastAiTips = lastAiTips || [];
+  tab.historyVal = ($('historySelect') || {}).value || '';
+  renderTabsBar();
+  saveTabsToStorage();
+}
+
+function applyTabState(tab) {
+  _restoringTab = true;
+  try {
+    if ($('wellNameInput')) $('wellNameInput').value = tab.well || 'Aislado';
+    if ($('periodStartInput')) $('periodStartInput').value = tab.periodStart || '00:00';
+    if ($('periodEndInput')) $('periodEndInput').value = tab.periodEnd || '24:00';
+    if ($('auditModeSelect')) $('auditModeSelect').value = tab.auditMode || 'auto';
+    if ($('disciplineSelect')) $('disciplineSelect').value = tab.disciplineOverride || '';
+    if ($('translationStyleSelect')) $('translationStyleSelect').value = tab.translationStyle || 'iadc';
+    if ($('rawTextInput')) $('rawTextInput').value = tab.rawText || '';
+    if ($('polishedTextInput')) $('polishedTextInput').value = tab.polishedText || '';
+    syncBox1Backdrop();
+    if ($('englishOutputBox')) $('englishOutputBox').value = tab.englishText || '';
+    if ($('historySelect')) $('historySelect').value = tab.historyVal || '';
+
+    setActiveReportId(tab.activeReportId || null);
+    box2Dirty = !!tab.box2Dirty;
+    lastAiFindings = tab.lastAiFindings || [];
+    lastAiTips = tab.lastAiTips || [];
+    translatedSpanishSnapshot = tab.translatedSpanishSnapshot || {};
+    latestEnglishFlaggedTokens = [];
+    syncBox2Backdrop();
+    syncBox4Backdrop();
+
+    if (tab.latestAuditData) {
+      applyAuditResponse(tab.latestAuditData, tab.periodStart || '00:00', tab.periodEnd || '24:00', {
+        preserveAi: true,
+        keepDisciplineOverride: true,
+      });
+      checklistState = tab.checklistState || {};
+      renderChecklistBoard();
+    } else {
+      window.latestAuditData = null;
+      checklistState = {};
+      checklistBaselineItems = [];
+      if ($('chkFilterBar')) $('chkFilterBar').style.display = 'none';
+      if ($('findingsListContainer')) $('findingsListContainer').innerHTML = '';
+      if ($('findingsCountBadge')) $('findingsCountBadge').innerText = 'Sin analizar';
+      if ($('tierLabel')) { $('tierLabel').innerText = 'Sin analizar'; $('tierLabel').style.color = 'var(--text-muted)'; }
+      if ($('maturityProgressBar')) $('maturityProgressBar').style.width = '0%';
+      if ($('timeBalanceBadge')) $('timeBalanceBadge').innerText = '—';
+      if ($('gapNoticeText')) $('gapNoticeText').innerHTML = '';
+      if ($('calcDurText')) $('calcDurText').innerText = '0.0 h';
+      if ($('tipsListContainer')) $('tipsListContainer').innerHTML = '';
+      const btnT = $('btnTranslateStage2');
+      if (btnT) { btnT.classList.remove('btn-pulse'); btnT.innerText = '🚀 2. Traducir a Inglés IADC'; }
+    }
+    if (isBlocksMode) renderBlocksEditor();
+    if (isAlignedMode) renderAlignedTable();
+    refreshWellContextBadge();
+  } finally {
+    _restoringTab = false;
+  }
+}
+
+function renderTabsBar() {
+  const bar = $('tabsBar');
+  if (!bar) return;
+  bar.innerHTML = '';
+  workspaceTabs.forEach((tab) => {
+    const item = el('div', 'tab-item' + (tab.id === activeTabId ? ' active' : ''));
+    item.title = _tabLabel(tab);
+    item.onclick = () => { if (tab.id !== activeTabId) switchTab(tab.id); };
+
+    item.appendChild(el('span', 'tab-title', '📝 ' + _tabLabel(tab)));
+    const isDirty = !!((tab.rawText || '').trim() || (tab.polishedText || '').trim()) && (!tab.activeReportId || tab.box2Dirty);
+    if (isDirty) {
+      const dot = el('span', 'tab-dirty-dot', '●');
+      dot.title = 'Sin guardar en historial';
+      item.appendChild(dot);
+    }
+
+    const closeBtn = el('button', 'tab-close', '✕');
+    closeBtn.type = 'button';
+    closeBtn.title = 'Cerrar pestaña';
+    closeBtn.onclick = (e) => closeTab(tab.id, closeBtn, e);
+    item.appendChild(closeBtn);
+
+    bar.appendChild(item);
+  });
+
+  const addBtn = el('button', 'tab-add-btn', '+ Nueva');
+  addBtn.type = 'button';
+  addBtn.title = 'Abrir una nueva pestaña de reporte o nota';
+  addBtn.onclick = () => createNewTab({}, true);
+  bar.appendChild(addBtn);
+}
+
+function switchTab(tabId) {
+  captureActiveTabState();
+  const next = workspaceTabs.find((t) => t.id === tabId);
+  if (!next) return;
+  activeTabId = tabId;
+  applyTabState(next);
+  renderTabsBar();
+  saveTabsToStorage();
+}
+
+function createNewTab(patch, switchNow) {
+  if (activeTabId) captureActiveTabState();
+  const tab = _newEmptyTab(patch);
+  workspaceTabs.push(tab);
+  if (switchNow !== false) {
+    activeTabId = tab.id;
+    applyTabState(tab);
+  }
+  renderTabsBar();
+  saveTabsToStorage();
+  return tab;
+}
+
+function closeTab(tabId, btn, e) {
+  if (e) e.stopPropagation();
+  const tab = workspaceTabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  const hasContent = (tabId === activeTabId)
+    ? !!((($('rawTextInput') || {}).value || '').trim() || (($('polishedTextInput') || {}).value || '').trim() || (($('englishOutputBox') || {}).value || '').trim())
+    : !!((tab.rawText || '').trim() || (tab.polishedText || '').trim() || (tab.englishText || '').trim());
+  const doClose = () => {
+    const idx = workspaceTabs.findIndex((t) => t.id === tabId);
+    if (workspaceTabs.length <= 1) {
+      workspaceTabs = [_newEmptyTab()];
+      activeTabId = workspaceTabs[0].id;
+      applyTabState(workspaceTabs[0]);
+    } else {
+      workspaceTabs.splice(idx, 1);
+      if (activeTabId === tabId) {
+        const next = workspaceTabs[Math.max(0, idx - 1)];
+        activeTabId = next.id;
+        applyTabState(next);
+      }
+    }
+    renderTabsBar();
+    saveTabsToStorage();
+  };
+  if (hasContent && btn) {
+    _armConfirmButton(btn, '¿Borrar?', doClose);
+    return;
+  }
+  doClose();
+}
+
+function initWorkspaceTabs() {
+  try {
+    const raw = localStorage.getItem(TABS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.tabs) && parsed.tabs.length) {
+        workspaceTabs = parsed.tabs;
+        activeTabId = parsed.activeTabId && workspaceTabs.some((t) => t.id === parsed.activeTabId)
+          ? parsed.activeTabId
+          : workspaceTabs[0].id;
+        const cur = workspaceTabs.find((t) => t.id === activeTabId);
+        applyTabState(cur);
+        renderTabsBar();
+        return;
+      }
+    }
+  } catch (e) {}
+  const first = _newEmptyTab();
+  workspaceTabs = [first];
+  activeTabId = first.id;
+  applyTabState(first);
+  renderTabsBar();
+  saveTabsToStorage();
 }
 
 /* ------------------------------------------------------------------ */
@@ -849,10 +3055,77 @@ document.addEventListener('DOMContentLoaded', () => {
   renderApiVault();
   syncApiStatusFromServer();
   loadHistory();
+  loadWellSuggestions();
+  loadDisciplinesList();
+  initWorkspaceTabs();
+  refreshWellContextBadge();
+  try {
+    const savedLayout = localStorage.getItem('rigmind_layout_mode');
+    applyLayoutMode(savedLayout || 'horizontal');
+  } catch (e) { applyLayoutMode('horizontal'); }
+
+  const rawEd = $('rawTextInput');
+  if (rawEd) {
+    rawEd.addEventListener('input', () => { syncBox1Backdrop(); captureActiveTabState(); });
+    rawEd.addEventListener('scroll', () => {
+      const bd = $('box1Backdrop');
+      if (bd) bd.scrollTop = rawEd.scrollTop;
+    });
+    rawEd.addEventListener('click', () => syncPeerBoxFromCursor('box1'));
+    rawEd.addEventListener('keyup', () => syncPeerBoxFromCursor('box1'));
+    rawEd.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.key === 'Enter') {
+        e.preventDefault();
+        runStage1Audit();
+      }
+    });
+  }
+
+  ['wellNameInput', 'periodStartInput', 'periodEndInput'].forEach((id) => {
+    const node = $(id);
+    if (node) node.addEventListener('input', captureActiveTabState);
+  });
+  const enEd = $('englishOutputBox');
+  if (enEd) {
+    enEd.addEventListener('input', () => { syncBox4Backdrop(); captureActiveTabState(); });
+    enEd.addEventListener('scroll', () => {
+      const bd = $('box4Backdrop');
+      if (bd) bd.scrollTop = enEd.scrollTop;
+    });
+    enEd.addEventListener('click', () => { syncPeerBoxFromCursor('box4'); maybeShowBlankPopover(enEd, $('box4Backdrop'), false); });
+    enEd.addEventListener('keyup', (e) => {
+      syncPeerBoxFromCursor('box4');
+      if (e.key !== 'Escape') maybeShowBlankPopover(enEd, $('box4Backdrop'), false);
+    });
+  }
+  ['auditModeSelect', 'disciplineSelect', 'translationStyleSelect'].forEach((id) => {
+    const node = $(id);
+    if (node) node.addEventListener('change', () => {
+      if (id === 'auditModeSelect') {
+        document.body.classList.toggle('is-fragment-mode', node.value === 'fragment');
+      }
+      captureActiveTabState();
+    });
+  });
 
   const editor = $('polishedTextInput');
   if (editor) {
+    editor.addEventListener('input', () => { box2Dirty = true; syncBox2Backdrop(); syncBox4Backdrop(); captureActiveTabState(); });
+    editor.addEventListener('scroll', () => {
+      const bd = $('box2Backdrop');
+      if (bd) bd.scrollTop = editor.scrollTop;
+    });
+    editor.addEventListener('click', () => { syncPeerBoxFromCursor('box2'); maybeShowBlankPopover(editor, $('box2Backdrop'), false); });
+    editor.addEventListener('keyup', (e) => {
+      syncPeerBoxFromCursor('box2');
+      if (e.key !== 'Escape') maybeShowBlankPopover(editor, $('box2Backdrop'), false);
+    });
     editor.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.shiftKey && e.key === 'Enter') {
+        e.preventDefault();
+        runStage2Translate();
+        return;
+      }
       if (e.key !== 'Tab') return;
       const regex = /\[[^\]\r\n]+\]/g;
       regex.lastIndex = editor.selectionEnd || 0;
@@ -864,6 +3137,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (m) {
         e.preventDefault();
         editor.setSelectionRange(m.index, m.index + m[0].length);
+        maybeShowBlankPopover(editor, $('box2Backdrop'), true);
       }
     });
   }
@@ -882,20 +3156,89 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
+document.addEventListener('click', (e) => {
+  closeDropdowns();
+  if (e && e.target && (e.target.closest('#blankQuickPopover') || e.target.id === 'polishedTextInput' || e.target.id === 'englishOutputBox' || e.target.id === 'btnNextPlaceholder')) {
+    return;
+  }
+  hideBlankPopover(false);
+});
+
+const _blankPopInput = $('blankPopInput');
+if (_blankPopInput) {
+  _blankPopInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      applyBlankPopoverInput();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      hideBlankPopover(true);
+    }
+  });
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const pop = $('blankQuickPopover');
+    if (pop && pop.style.display !== 'none') {
+      e.preventDefault();
+      hideBlankPopover(true);
+      return;
+    }
+  }
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (activeReportId) updateCurrentReport();
+    else saveReport();
+  } else if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    focusNextPlaceholder();
+  }
+});
+
 window.runStage1Audit = runStage1Audit;
+window.auditActiveParagraph = auditActiveParagraph;
+window.toggleVaultPopover = toggleVaultPopover;
 window.reauditBox2 = reauditBox2;
 window.runStage2Translate = runStage2Translate;
+window.retranslateActiveParagraph = retranslateActiveParagraph;
+window.verifyEnglishBox = verifyEnglishBox;
 window.toggleDiffMode = toggleDiffMode;
+window.toggleBlocksMode = toggleBlocksMode;
 window.toggleAlignedView = toggleAlignedView;
 window.focusNextPlaceholder = focusNextPlaceholder;
 window.saveApiKeyClient = saveApiKeyClient;
 window.testApiKeyClient = testApiKeyClient;
+window.testServerApiKey = testServerApiKey;
 window.changeApiKey = changeApiKey;
 window.loadSampleData = loadSampleData;
 window.copyEnglishTranslation = copyEnglishTranslation;
 window.copyBilingualDOR = copyBilingualDOR;
 window.saveToGoldenMemory = saveToGoldenMemory;
 window.saveReport = saveReport;
+window.updateCurrentReport = updateCurrentReport;
+window.deleteSelectedReport = deleteSelectedReport;
 window.exportReport = exportReport;
 window.loadHistory = loadHistory;
 window.loadSelectedReport = loadSelectedReport;
+window.refreshWellContextBadge = refreshWellContextBadge;
+window.openWellContextModal = openWellContextModal;
+window.startNextShift = startNextShift;
+window.openMemoryModal = openMemoryModal;
+window.closeModal = closeModal;
+window.setChecklistFilter = setChecklistFilter;
+window.onDisciplineChange = onDisciplineChange;
+window.switchTab = switchTab;
+window.createNewTab = createNewTab;
+window.closeTab = closeTab;
+window.cycleLayoutMode = cycleLayoutMode;
+window.toggleBoxCollapse = toggleBoxCollapse;
+window.focusHorizontalPair = focusHorizontalPair;
+window.hideBlankPopover = hideBlankPopover;
+window.applyBlankPopoverInput = applyBlankPopoverInput;
+window.removeActiveBlankToken = removeActiveBlankToken;
+window.nextBlankFromPopover = nextBlankFromPopover;
+window.toggleDropdown = toggleDropdown;
+window.closeDropdowns = closeDropdowns;
+window.toggleTipsDrawer = toggleTipsDrawer;
+window.confirmSaveGoldenMemory = confirmSaveGoldenMemory;

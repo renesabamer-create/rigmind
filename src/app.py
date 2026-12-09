@@ -6,10 +6,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from typing import Optional
 
-from src.engine.auditor import run_audit
-from src.engine.translator import translate_to_iadc_english
+from src.engine.auditor import PROFILES_FILE, load_well_profile, run_audit
+from src.engine.disciplines import list_selectable_disciplines
+from src.engine.translator import audit_translation_qaqc, translate_to_iadc_english
 from src.engine.llm_network import test_ai_provider_connection, detect_provider
-from src.engine.learning_memory import load_memory, save_to_memory
+from src.engine.learning_memory import delete_from_memory, load_memory, save_to_memory
 from src.engine import store
 from src.engine.export import build_docx, build_xlsx
 
@@ -98,12 +99,23 @@ class AuditRequest(BaseModel):
     api_key: Optional[str] = None
     provider: Optional[str] = "auto"
     use_ai: Optional[bool] = True
+    persist_well_state: Optional[bool] = False
+    baseline_text: Optional[str] = None
+    mode: Optional[str] = "auto"
+    discipline_override: Optional[str] = None
+    context_hint: Optional[str] = None
 
 class TranslateRequest(BaseModel):
     polished_spanish: str
     well_name: Optional[str] = "Yopo-1"
     api_key: Optional[str] = None
     provider: Optional[str] = "auto"
+    discipline: Optional[str] = None
+    style: Optional[str] = "iadc"
+
+class VerifyTranslationRequest(BaseModel):
+    english_text: str
+    spanish_text: str
 
 class SaveMemoryRequest(BaseModel):
     category: str
@@ -117,15 +129,42 @@ class ReportPayload(BaseModel):
     report_date: Optional[str] = None
     period_start: Optional[str] = "00:00"
     period_end: Optional[str] = "24:00"
+    raw_text: Optional[str] = ""
     spanish: str = ""
     english: Optional[str] = ""
     findings: Optional[list] = []
     completeness: Optional[int] = 0
+    completeness_data: Optional[dict] = {}
+    checklist_state: Optional[dict] = {}
     operations: Optional[list] = []
+
+def _server_key_provider() -> Optional[str]:
+    for prov, env_k in (
+        ("deepseek", "DEEPSEEK_API_KEY"),
+        ("openai", "OPENAI_API_KEY"),
+        ("anthropic", "ANTHROPIC_API_KEY"),
+        ("groq", "GROQ_API_KEY"),
+        ("gemini", "GEMINI_API_KEY"),
+    ):
+        v = os.environ.get(env_k)
+        if v and v.strip():
+            return prov
+    k = server_api_key()
+    return detect_provider(k, requested="auto") if k else None
+
 
 @app.get("/api/config/api-key-status")
 async def get_api_key_status():
-    return {"has_key": bool(server_api_key())}
+    k = server_api_key()
+    return {"has_key": bool(k), "provider": _server_key_provider() if k else None}
+
+
+@app.post("/api/config/test-server-key")
+async def api_test_server_key():
+    k = server_api_key()
+    if not k:
+        return JSONResponse({"success": False, "error": "No hay clave guardada en el servidor."}, status_code=400)
+    return test_ai_provider_connection(k, provider=_server_key_provider() or "auto")
 
 @app.post("/api/config/test-api-key")
 async def api_test_key(req: TestApiKeyRequest):
@@ -176,9 +215,14 @@ async def api_audit(req: AuditRequest):
         period_end=req.period_end or "24:00",
         api_key=effective_key,
         provider=req.provider or "auto",
-        well_name=req.well_name or "Yopo-1",
+        well_name=req.well_name if req.well_name is not None else "Yopo-1",
         use_ai=True if req.use_ai is None else bool(req.use_ai),
         use_well_state=True,
+        persist_well_state=bool(req.persist_well_state),
+        baseline_text=req.baseline_text,
+        mode=req.mode or "auto",
+        discipline_override=req.discipline_override or None,
+        context_hint=req.context_hint or None,
     )
 
 @app.post("/api/translate")
@@ -193,7 +237,10 @@ async def api_translate(req: TranslateRequest):
 
     effective_key = (req.api_key or "").strip() or server_api_key()
     english_translation, engine_source, trans_qaqc = translate_to_iadc_english(
-        text, api_key=effective_key, provider=req.provider or "auto", well_name=req.well_name or "Yopo-1"
+        text, api_key=effective_key, provider=req.provider or "auto",
+        well_name=req.well_name or "Well",
+        discipline=req.discipline or None,
+        style=req.style or "iadc",
     )
     return {
         "english_iadc": english_translation,
@@ -201,10 +248,24 @@ async def api_translate(req: TranslateRequest):
         "translation_qaqc": trans_qaqc,
     }
 
+@app.get("/api/disciplines")
+async def api_disciplines():
+    return {"disciplines": list_selectable_disciplines()}
+
+@app.post("/api/translate/verify")
+async def api_translate_verify(req: VerifyTranslationRequest):
+    if not req.english_text.strip() or not req.spanish_text.strip():
+        return JSONResponse({"error": "Se requiere texto en español e inglés para verificar."}, status_code=400)
+    return {"translation_qaqc": audit_translation_qaqc(req.english_text, req.spanish_text)}
+
 @app.post("/api/memory/save")
 async def api_save_memory(req: SaveMemoryRequest):
-    success = save_to_memory(req.dict())
+    success = save_to_memory(req.model_dump())
     return {"success": success}
+
+@app.delete("/api/memory/{item_id}")
+async def api_delete_memory(item_id: str):
+    return {"ok": delete_from_memory(item_id)}
 
 def _export_response(blob: bytes, fmt: str, well: str, report_date: str) -> Response:
     safe_well = "".join(c for c in (well or "Well") if c.isalnum() or c in "-_") or "Well"
@@ -235,19 +296,57 @@ async def api_report_get(report_id: int):
 async def api_report_save(req: ReportPayload):
     if not req.spanish.strip():
         return JSONResponse({"error": "No hay reporte en español para guardar."}, status_code=400)
-    new_id = store.save_report(req.model_dump())
+    payload = req.model_dump()
+    new_id = store.save_report(payload)
+    extracted = store.extract_well_state_from_text(req.spanish)
+    if extracted and (req.well or "").strip():
+        store.upsert_well_state(req.well, extracted)
     return {"ok": True, "id": new_id}
 
 
 @app.put("/api/report/{report_id}")
 async def api_report_update(report_id: int, req: ReportPayload):
-    ok = store.update_report(report_id, req.model_dump())
+    payload = req.model_dump()
+    ok = store.update_report(report_id, payload)
+    if ok:
+        extracted = store.extract_well_state_from_text(req.spanish)
+        if extracted and (req.well or "").strip():
+            store.upsert_well_state(req.well, extracted)
     return {"ok": ok}
 
 
 @app.delete("/api/report/{report_id}")
 async def api_report_delete(report_id: int):
     return {"ok": store.delete_report(report_id)}
+
+
+@app.get("/api/wells")
+async def api_wells():
+    wells = []
+    try:
+        with open(PROFILES_FILE, "r", encoding="utf-8") as f:
+            wells.extend(list(json.load(f).keys()))
+    except Exception:
+        pass
+    for w in store.list_known_wells():
+        if w not in wells:
+            wells.append(w)
+    return {"wells": wells}
+
+
+@app.get("/api/well/{well_name}/state")
+async def api_well_state(well_name: str):
+    return {
+        "well": well_name,
+        "profile": load_well_profile(well_name),
+        "state": store.get_well_state(well_name),
+        "last_report": store.get_last_report_for_well(well_name),
+    }
+
+
+@app.delete("/api/well/{well_name}/state")
+async def api_well_state_delete(well_name: str):
+    return {"ok": store.delete_well_state(well_name)}
 
 
 @app.post("/api/report/export/{fmt}")
@@ -318,78 +417,60 @@ async def index():
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>RigMind | Asistente de reportes de pozo</title>
-    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=7">
-    <link rel="shortcut icon" href="/static/favicon.svg?v=7">
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=8">
+    <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=7">
+    <link rel="stylesheet" href="/static/app.css?v=20">
 </head>
 <body>
 
-    <!-- TOP TELEMETRY BAR -->
-    <header>
-        <div class="logo-area">
-            <img src="/static/favicon.svg?v=7" alt="RigMind" class="brand-logo">
-            <div>
-                <div class="logo-title"><span class="brand-rig">Rig</span><span class="brand-mind">Mind</span> <span style="font-size:0.75rem; color:var(--text-muted); font-weight:400">· Asistente de reportes</span></div>
-                <div style="font-size:0.7rem; color:var(--text-muted)">Audita un lapso, completa el reporte, traduce a inglés de operaciones</div>
+    <!-- TOP TELEMETRY BAR (STICKY ULTRA-COMPACT) -->
+    <header class="top-sticky-header">
+        <div class="header-row">
+            <div class="logo-area" title="RigMind · Asistente de reportes de pozo">
+                <img src="/static/favicon.svg?v=8" alt="RigMind" class="brand-logo">
+                <div class="logo-title"><span class="brand-rig">Rig</span><span class="brand-mind">Mind</span></div>
             </div>
-            <span class="badge badge-amber" id="rigStatusBadge">Reglas locales</span>
-        </div>
 
-        <div class="meta-controls">
-            <label style="font-size:0.75rem; color:var(--text-muted)">Pozo:</label>
-            <input type="text" id="wellNameInput" class="meta-input" value="Yopo-1" style="width:90px">
+            <div class="meta-controls">
+                <label class="hdr-lbl">Pozo:</label>
+                <input type="text" id="wellNameInput" list="wellSuggestions" class="meta-input" value="Aislado" style="width:84px" onchange="refreshWellContextBadge()" title="Escriba el pozo o deje 'Aislado' para fragmentos independientes">
+                <datalist id="wellSuggestions"><option value="Aislado"></option></datalist>
+                <button class="btn btn-ghost btn-compact" id="btnWellContext" onclick="openWellContextModal()" title="Ver perfil y estado heredado del pozo">🧭</button>
+                <button class="btn btn-ghost btn-compact" id="btnNextShift" onclick="startNextShift()" title="Iniciar siguiente turno del pozo conservando el estado vivo">⏭️</button>
 
-            <label style="font-size:0.75rem; color:var(--text-muted)">Lapso:</label>
-            <input type="text" id="periodStartInput" class="meta-input" value="00:00" style="width:60px" title="Hora de inicio del lapso que cubre el reporte (HH:MM)">
-            <span style="color:var(--text-muted)">→</span>
-            <input type="text" id="periodEndInput" class="meta-input" value="24:00" style="width:60px" title="Hora final del lapso que cubre el reporte (HH:MM o 24:00)">
-            <span class="badge badge-amber" id="timeBalanceBadge">Lapso sin analizar</span>
+                <span class="hdr-sep lapso-group">|</span>
+                <label class="hdr-lbl lapso-group">Lapso:</label>
+                <input type="text" id="periodStartInput" class="meta-input lapso-group" value="00:00" style="width:48px" title="Hora de inicio del lapso (HH:MM)">
+                <span class="lapso-group" style="color:var(--text-muted);font-size:0.7rem;">→</span>
+                <input type="text" id="periodEndInput" class="meta-input lapso-group" value="24:00" style="width:48px" title="Hora final del lapso (HH:MM o 24:00)">
+                <span class="badge badge-amber" id="timeBalanceBadge" title="Cobertura del lapso">—</span>
 
-            <label style="font-size:0.75rem; color:var(--text-muted)">Historial:</label>
-            <select id="historySelect" class="meta-input" style="max-width:250px" onchange="loadSelectedReport()">
-                <option value="">— reportes guardados —</option>
-            </select>
+                <span class="hdr-sep">|</span>
+                <select id="historySelect" class="meta-input" style="max-width:165px" onchange="loadSelectedReport()" title="Historial de reportes guardados">
+                    <option value="">— historial —</option>
+                </select>
+                <button class="btn btn-ghost btn-compact" id="btnDeleteReport" onclick="deleteSelectedReport()" style="display:none; color:#F87171;" title="Eliminar reporte seleccionado del historial">🗑️</button>
+                <button class="btn btn-ghost btn-compact" id="btnLoadSample" onclick="loadSampleData()" title="Cargar reporte de ejemplo Yopo-1">📂</button>
+            </div>
 
-            <button class="btn btn-ghost" onclick="loadSampleData()">📂 Cargar Ejemplo Yopo-1</button>
-            <!-- CLAVE DE IA: se guarda en el equipo, no en el navegador -->
-            <div id="apiVaultContainer">
-                <div style="display:inline-flex; align-items:center; gap:6px; background:#0E131A; border:1px solid var(--border); padding:3px 8px; border-radius:4px;" title="Seleccione proveedor y pegue su API Key (OpenAI, DeepSeek, Claude, Groq o Gemini).">
-                    <select id="providerSelect" class="meta-input" style="padding:2px 4px; font-size:0.75rem; background:#080B0F; border:1px solid #232E3E; color:var(--text-main); border-radius:3px;">
-                        <option value="auto">🤖 Auto-Detectar</option>
-                        <option value="deepseek">🐳 DeepSeek (V3 / R1)</option>
-                        <option value="openai">🟢 OpenAI (GPT-4o)</option>
-                        <option value="anthropic">🟣 Claude 3.5</option>
-                        <option value="groq">⚡ Groq (Llama 3.3)</option>
-                        <option value="gemini">🔵 Google Gemini</option>
-                    </select>
-                    <input 
-                        type="password" 
-                        id="secureApiKeyInput" 
-                        class="api-input" 
-                        placeholder="Pegar API Key..." 
-                        autocomplete="off" 
-                        spellcheck="false"
-                        onkeydown="if(event.key==='Enter') saveApiKeyClient()"
-                        style="width:140px; letter-spacing:1px;"
-                    >
-                    <button type="button" class="btn-vault-save" onclick="saveApiKeyClient()" title="Guardar Clave de IA">💾</button>
+            <div class="header-right">
+                <button class="btn btn-ghost btn-compact" id="btnLayoutMode" onclick="cycleLayoutMode()" title="Cambiar distribución: Horizontal (Carril) | 2×2 Clásica | Enfoque Revisión (2+3) | Enfoque Traducción (2+4)">↔️ Horizontal</button>
+                <div class="completeness-pill" id="completenessPill" title="Pegue el reporte y presione '⚡ 1. Auditar' para ver completitud">
+                    <span>📊</span>
+                    <span id="tierLabel" style="color:var(--text-muted)">Sin analizar</span>
                 </div>
+                <div id="apiVaultContainer" class="vault-wrapper"></div>
             </div>
         </div>
-    </header>
-
-    <!-- COMPLETITUD DEL REPORTE -->
-    <div class="maturity-bar-wrapper">
-        <div class="maturity-title">📊 Completitud del reporte: <span id="tierLabel" style="color:var(--text-muted)">Sin analizar</span></div>
-        <div class="progress-container">
+        <div class="tabs-bar" id="tabsBar"></div>
+        <div class="header-progress-track">
             <div class="progress-bar" id="maturityProgressBar"></div>
         </div>
-        <div id="missingTipsText" style="font-size:0.75rem; color:var(--text-muted)">
-            Pegue el reporte del lapso y presione "⚡ 1. Auditar" para ver qué falta y qué está mal.
-        </div>
-    </div>
+        <span id="missingTipsText" style="display:none;"></span>
+        <span id="rigStatusBadge" style="display:none;"></span>
+    </header>
 
 
     <!-- 4-BOX MAIN WORKSPACE -->
@@ -399,16 +480,36 @@ async def index():
         <a href="#box3Card">3. Hallazgos</a>
         <a href="#box4Card">4. Inglés</a>
     </nav>
+    <div class="h-rail-bar" id="hRailBar" aria-label="Navegación horizontal de cajas">
+        <div class="h-rail-pairs">
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn active" data-pair="1-2" onclick="focusHorizontalPair('1-2')" title="Ver Caja 1 y Caja 2 lado a lado">📝 1 ↔ 2 Auditar</button>
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="2-3" onclick="focusHorizontalPair('2-3')" title="Ver Caja 2 y Caja 3 lado a lado">✏️ 2 ↔ 3 Completar</button>
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="2-4" onclick="focusHorizontalPair('2-4')" title="Colapsar Caja 3 y comparar Caja 2 ↔ Caja 4 lado a lado">🚀 2 ↔ 4 Traducir</button>
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="all" onclick="focusHorizontalPair('all')" title="Expandir las 4 cajas en carril horizontal">↔️ Ver las 4</button>
+        </div>
+        <span class="h-rail-hint">Carril horizontal · Use ◀ en cada caja para colapsar o expandir</span>
+    </div>
     <div class="grid-4box">
 
         <!-- CAJA 1: ENTRADA CRUDA (ESPAÑOL) -->
-        <div class="card" id="box1Card">
+        <div class="card" id="box1Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box1Card', event)">
             <div class="card-header">
-                <div class="card-title"><span>📝</span> CAJA 1: Entrada Cruda (Español)</div>
-                <button class="btn" id="btnAuditStage1" onclick="runStage1Audit()">⚡ 1. Auditar Reporte</button>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box1Card', event)" title="Colapsar / expandir Caja 1">◀</button><span>📝</span> CAJA 1: Entrada Cruda (Español)</div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <select id="auditModeSelect" class="meta-input" style="padding:3px 6px; font-size:0.72rem;" title="Auto detecta si hay horas; Nota libre analiza fragmentos sin horas">
+                        <option value="auto">🤖 Auto (Horas / Nota)</option>
+                        <option value="fragment">📝 Nota libre (sin horas)</option>
+                        <option value="timed">🕒 Turno con horas</option>
+                    </select>
+                    <button class="btn btn-ghost" id="btnAuditParagraph" onclick="auditActiveParagraph()" title="Auditar solo el párrafo/bloque donde está el cursor y actualizarlo en Caja 2 sin sobrescribir los demás">🎯 Auditar párrafo</button>
+                    <button class="btn" id="btnAuditStage1" onclick="runStage1Audit()" title="Auditar todo el texto (Ctrl+Enter)">⚡ 1. Auditar Reporte</button>
+                </div>
             </div>
             <div class="card-body">
-                <textarea id="rawTextInput" class="editor-box" placeholder="Pegue aquí el reporte o notas de campo en español..."></textarea>
+                <div class="editor-highlight-wrap" id="box1EditorWrap">
+                    <div id="box1Backdrop" class="editor-backdrop" aria-hidden="true"></div>
+                    <textarea id="rawTextInput" class="editor-box" placeholder="Pegue aquí un reporte completo (con horas) o cualquier fragmento/nota aislada de operaciones (sin horas)..."></textarea>
+                </div>
                 <div class="status-strip">
                     <span>Duración calculada: <b id="calcDurText">0.0 h</b></span>
                     <span id="gapNoticeText" style="color:var(--amber)"></span>
@@ -417,19 +518,24 @@ async def index():
         </div>
 
         <!-- CAJA 2: REPORTE SANEADO & EDITOR INTERACTIVO (ESPAÑOL) -->
-        <div class="card" id="box2Card">
+        <div class="card" id="box2Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box2Card', event)">
             <div class="card-header">
-                <div class="card-title"><span>✏️</span> CAJA 2: Reporte Saneado & Auditoría (Español)</div>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box2Card', event)" title="Colapsar / expandir Caja 2">◀</button><span>✏️</span> CAJA 2: Reporte Saneado & Auditoría (Español)</div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button class="btn btn-ghost" id="btnNextPlaceholder" onclick="focusNextPlaceholder()" style="color:var(--amber); border-color:rgba(245, 158, 11, 0.4);" title="Saltar y seleccionar el siguiente campo pendiente [___] (o presione Tab dentro del editor)">🎯 Llenar [___]</button>
+                    <button class="btn btn-ghost" id="btnToggleBlocks" onclick="toggleBlocksMode()" title="Alternar entre texto completo y edición por bloques horarios">🧱 Por bloques</button>
                     <button class="btn btn-ghost" id="btnReauditBox2" onclick="reauditBox2()" title="Re-evaluar el texto ya editado en la Caja 2 (sin usar IA, instantáneo)">🔄 Re-auditar</button>
                     <button class="btn btn-ghost" id="btnToggleDiff" onclick="toggleDiffMode()" title="Alternar entre modo editor interactivo y vista comparativa diff">🔍 Ver Diff</button>
                     <button class="btn btn-emerald" id="btnTranslateStage2" onclick="runStage2Translate()" style="font-weight:700;" title="Traducir a inglés de operaciones usando la IA seleccionada">🚀 2. Traducir a Inglés IADC</button>
                 </div>
             </div>
             <div class="card-body">
-                <textarea id="polishedTextInput" class="editor-box" placeholder="Aquí aparecerá el reporte saneado tras presionar '⚡ 1. Auditar Reporte'. Complete aquí los campos que el auditor marcó como [completar: ...] y luego traduzca."></textarea>
+                <div class="editor-highlight-wrap" id="box2EditorWrap">
+                    <div id="box2Backdrop" class="editor-backdrop" aria-hidden="true"></div>
+                    <textarea id="polishedTextInput" class="editor-box" placeholder="Aquí aparecerá el reporte saneado tras presionar '⚡ 1. Auditar Reporte'. Complete aquí los campos resaltados [completar: ...] y luego traduzca."></textarea>
+                </div>
                 <div id="diffViewBox" class="diff-view-box" style="display:none;">Vista comparativa: rojo = lo que se corrigió, verde = la corrección, ámbar = campos por completar.</div>
+                <div id="blocksEditorBox" class="blocks-editor-box" style="display:none;"></div>
                 
                 <!-- BARRA DE ESTADO DEL LAPSO Y DEL REPORTE -->
                 <div class="preflight-strip" id="preflightStrip">
@@ -438,19 +544,31 @@ async def index():
                     <span class="pf-chip" id="pfMathChip">📐 Aritmética: sin analizar</span>
                     <span class="pf-chip" id="pfNormsChip">📏 Completitud: sin analizar</span>
                     <span class="pf-chip" id="pfBlanksChip">✍️ Campos faltantes: —</span>
+                    <button type="button" class="pf-chip pf-tips-btn" id="btnToggleTips" onclick="toggleTipsDrawer()" style="display:none; cursor:pointer;" title="Mostrar u ocultar consejos del auditor">💡 Consejos ▾</button>
                 </div>
 
-                <ul class="tips-list" id="tipsListContainer"></ul>
+                <ul class="tips-list" id="tipsListContainer" style="display:none;"></ul>
             </div>
         </div>
 
         <!-- CAJA 3: AUDITORÍA TÉCNICA -->
-        <div class="card" id="box3Card">
+        <div class="card" id="box3Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box3Card', event)">
             <div class="card-header">
-                <div class="card-title"><span>🔎</span> CAJA 3: Hallazgos y qué falta completar</div>
-                <span class="badge badge-cyan" id="findingsCountBadge">Sin analizar</span>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box3Card', event)" title="Colapsar / expandir Caja 3">◀</button><span>🔎</span> CAJA 3: Lista de chequeo y hallazgos</div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <select id="disciplineSelect" class="meta-input" style="padding:2px 6px; font-size:0.71rem; max-width:210px;" onchange="onDisciplineChange()" title="Disciplina detectada automáticamente (puede cambiarla si el texto es ambiguo)">
+                        <option value="">🧭 Disciplina: Auto</option>
+                    </select>
+                    <span class="badge badge-cyan" id="findingsCountBadge">Sin analizar</span>
+                </div>
             </div>
             <div class="card-body">
+                <div class="chk-filter-bar" id="chkFilterBar" style="display:none;">
+                    <button type="button" class="chk-filter-btn active" data-filter="all" onclick="setChecklistFilter('all')">Todos <span id="cntAll">0</span></button>
+                    <button type="button" class="chk-filter-btn" data-filter="pending" onclick="setChecklistFilter('pending')">⏳ Pendientes <span id="cntPending">0</span></button>
+                    <button type="button" class="chk-filter-btn" data-filter="done" onclick="setChecklistFilter('done')">✅ Resueltos <span id="cntDone">0</span></button>
+                    <button type="button" class="chk-filter-btn" data-filter="dismissed" onclick="setChecklistFilter('dismissed')">🚫 Descartados <span id="cntDismissed">0</span></button>
+                </div>
                 <div class="findings-list" id="findingsListContainer">
                     <div style="font-size:0.8rem; color:var(--text-muted); padding:10px;">
                         Al auditar verá aquí, en orden de gravedad:
@@ -464,27 +582,48 @@ async def index():
         </div>
 
         <!-- CAJA 4: TRADUCCIÓN EN INGLÉS -->
-        <div class="card" id="box4Card">
+        <div class="card" id="box4Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box4Card', event)">
             <div class="card-header">
-                <div class="card-title"><span>🇬🇧</span> CAJA 4: Traducción a inglés de operaciones</div>
-                <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                    <button class="btn btn-ghost" id="btnToggleAligned" onclick="toggleAlignedView()" title="Ver tabla comparativa hora a hora (Español ↔ Inglés)">🔀 Vista alineada</button>
-                    <button class="btn btn-ghost" onclick="saveReport()" title="Guardar el reporte en el historial local">💾 Guardar</button>
-                    <button class="btn btn-ghost" onclick="exportReport('docx')" title="Descargar Word con hallazgos y textos">⬇ Word</button>
-                    <button class="btn btn-ghost" onclick="exportReport('xlsx')" title="Descargar Excel con resumen, operaciones y hallazgos">⬇ Excel</button>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box4Card', event)" title="Colapsar / expandir Caja 4">◀</button><span>🇬🇧</span> CAJA 4: Traducción a inglés</div>
+                <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
+                    <select id="translationStyleSelect" class="meta-input" style="padding:3px 6px; font-size:0.71rem;" title="Estilo de salida en inglés técnico">
+                        <option value="iadc">⚡ IADC</option>
+                        <option value="narrative">📄 Narrativo</option>
+                    </select>
+                    <button class="btn btn-ghost" id="btnRetranslateParagraph" onclick="retranslateActiveParagraph()" title="Re-traducir solo el párrafo activo sin regenerar todo el reporte">🎯 Re-traducir párrafo</button>
+                    <button class="btn btn-ghost" id="btnToggleAligned" onclick="toggleAlignedView()" title="Ver tabla comparativa hora a hora (Español ↔ Inglés)">🔀 Alineada</button>
+                    <button class="btn btn-emerald" id="btnUpdateReport" onclick="updateCurrentReport()" style="display:none;" title="Actualizar el reporte cargado en el historial (Ctrl+S)">💾 Actualizar</button>
+                    <button class="btn btn-ghost" id="btnSaveReport" onclick="saveReport()" title="Guardar como nuevo reporte en el historial local (Ctrl+S)">💾 Guardar</button>
                     <button class="btn btn-ghost" onclick="copyEnglishTranslation()" title="Copiar texto en inglés">📋 Copiar</button>
-                    <button class="btn btn-ghost" onclick="copyBilingualDOR()" title="Copiar reporte bilingüe (español revisado + inglés)">📑 Copiar DOR Bilingüe</button>
-                    <button class="btn btn-emerald" onclick="saveToGoldenMemory()" title="Guardar ejemplo en memoria local">⭐ Guardar ejemplo</button>
+                    <div class="menu-wrap">
+                        <button type="button" class="btn btn-ghost" onclick="toggleDropdown('exportMenu', event)" title="Exportar Word, Excel o DOR Bilingüe">⬇ Exportar ▾</button>
+                        <div id="exportMenu" class="dropdown-menu" onclick="event.stopPropagation()">
+                            <button type="button" onclick="exportReport('docx'); closeDropdowns();">⬇ Word (.docx)</button>
+                            <button type="button" onclick="exportReport('xlsx'); closeDropdowns();">⬇ Excel (.xlsx)</button>
+                            <button type="button" onclick="copyBilingualDOR(); closeDropdowns();">📑 Copiar DOR Bilingüe</button>
+                        </div>
+                    </div>
+                    <div class="menu-wrap">
+                        <button type="button" class="btn btn-ghost" onclick="toggleDropdown('memoryMenu', event)" title="Guardar ejemplo o consultar Memoria Dorada">⭐ Memoria ▾</button>
+                        <div id="memoryMenu" class="dropdown-menu" onclick="event.stopPropagation()">
+                            <button type="button" onclick="saveToGoldenMemory(); closeDropdowns();">⭐ Guardar ejemplo</button>
+                            <button type="button" onclick="openMemoryModal(); closeDropdowns();">📚 Ver Memoria Dorada</button>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="card-body">
-                <div id="englishOutputBox" class="english-box">Aquí aparecerá el texto en inglés después del Paso 2...</div>
+                <div class="editor-highlight-wrap" id="box4EditorWrap">
+                    <div id="box4Backdrop" class="editor-backdrop" aria-hidden="true"></div>
+                    <textarea id="englishOutputBox" class="editor-box english-box" placeholder="Aquí aparecerá el texto en inglés después del Paso 2 (editable antes de copiar o exportar)..."></textarea>
+                </div>
                 <div id="alignedViewBox" class="aligned-view-box" style="display:none;"></div>
-                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.75rem; color:var(--text-muted); margin-top:6px; flex-wrap:wrap; gap:8px;">
-                    <div>
-                        <span>⚡ Motor: <b id="translationEngineBadge" style="color:var(--amber)">En espera del Paso 2</b></span>
-                        <span id="translationAuditBadge" class="badge badge-cyan" style="display:none; margin-left:8px;">Verificación</span>
-                        <span id="dataParityBadge" class="badge badge-cyan" style="display:none; margin-left:6px;">Datos</span>
+                <div style="display:flex; justify-content:space-between; align-items:center; font-size:0.75rem; color:var(--text-muted); margin-top:4px; flex-wrap:wrap; gap:6px;">
+                    <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                        <span>⚡ <b id="translationEngineBadge" style="color:var(--amber)">En espera del Paso 2</b></span>
+                        <span id="translationAuditBadge" class="badge badge-cyan" style="display:none;">Verificación</span>
+                        <span id="dataParityBadge" class="badge badge-cyan" style="display:none;">Datos</span>
+                        <button class="btn btn-ghost btn-compact" id="btnVerifyEnglish" onclick="verifyEnglishBox()" title="Re-verificar números, siglas y español residual sin gastar IA">✓ Verificar QA/QC</button>
                     </div>
                     <span id="copyConfirmNotice" style="color:var(--emerald)"></span>
                 </div>
@@ -494,7 +633,66 @@ async def index():
 
     </div>
 
-    <script src="/static/app.js?v=7"></script>
+    <!-- MODAL: CONTEXTO Y ESTADO VIVO DEL POZO -->
+    <div id="wellContextModal" class="modal-backdrop" style="display:none;" onclick="if(event.target===this) closeModal('wellContextModal')">
+        <div class="modal-card">
+            <div class="modal-head">
+                <span>🧭 Contexto del Pozo: <b id="modalWellTitle">—</b></span>
+                <button class="btn btn-ghost btn-compact" onclick="closeModal('wellContextModal')">✕</button>
+            </div>
+            <div class="modal-body" id="wellContextBody">Cargando...</div>
+        </div>
+    </div>
+
+    <!-- MODAL: MEMORIA DORADA (FEW-SHOT) -->
+    <div id="memoryModal" class="modal-backdrop" style="display:none;" onclick="if(event.target===this) closeModal('memoryModal')">
+        <div class="modal-card modal-card-wide">
+            <div class="modal-head">
+                <span>📚 Memoria Dorada (Ejemplos aprobados)</span>
+                <button class="btn btn-ghost btn-compact" onclick="closeModal('memoryModal')">✕</button>
+            </div>
+            <div class="modal-body" id="memoryModalBody">Cargando...</div>
+        </div>
+    </div>
+
+    <!-- MODAL: GUARDAR EN MEMORIA DORADA -->
+    <div id="saveMemoryModal" class="modal-backdrop" style="display:none;" onclick="if(event.target===this) closeModal('saveMemoryModal')">
+        <div class="modal-card">
+            <div class="modal-head">
+                <span>⭐ Guardar ejemplo en Memoria Dorada</span>
+                <button class="btn btn-ghost btn-compact" onclick="closeModal('saveMemoryModal')">✕</button>
+            </div>
+            <div class="modal-body">
+                <label class="hdr-lbl">Nombre de la operación (ej. Asentamiento HMBP 7" / Slickline 0.125"):</label>
+                <input type="text" id="saveMemoryOpInput" class="meta-input" value="Operación estándar" style="width:100%;" onkeydown="if(event.key==='Enter') confirmSaveGoldenMemory()">
+                <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+                    <button type="button" class="btn btn-ghost btn-compact" onclick="closeModal('saveMemoryModal')">Cancelar</button>
+                    <button type="button" class="btn btn-emerald btn-compact" onclick="confirmSaveGoldenMemory()">⭐ Guardar</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- POPOVER FLOTANTE DE ACCIONES RÁPIDAS PARA [completar: ...] -->
+    <div id="blankQuickPopover" class="blank-popover" style="display:none;" role="dialog" aria-label="Acciones rápidas para completar campo" onclick="event.stopPropagation()">
+        <div class="blank-pop-head">
+            <span id="blankPopLabel" class="blank-pop-label">✍️ Completar campo</span>
+            <button type="button" class="blank-pop-close" onclick="hideBlankPopover()" title="Cerrar (Esc)">✕</button>
+        </div>
+        <div class="blank-pop-input-row">
+            <input type="text" id="blankPopInput" class="blank-pop-input" placeholder="Escriba el dato y presione Enter..." autocomplete="off">
+            <button type="button" class="btn btn-emerald btn-compact" onclick="applyBlankPopoverInput()">✓ Aplicar</button>
+        </div>
+        <div id="blankPopChips" class="blank-pop-chips"></div>
+        <div class="blank-pop-actions">
+            <button type="button" class="btn btn-ghost btn-compact" style="color:#F87171; border-color:rgba(248,113,113,0.35);" onclick="removeActiveBlankToken()" title="Eliminar este [completar: ...] del texto">🗑️ Quitar</button>
+            <button type="button" class="btn btn-ghost btn-compact" onclick="nextBlankFromPopover()" title="Saltar al siguiente campo pendiente">⏭️ Siguiente</button>
+        </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container"></div>
+
+    <script src="/static/app.js?v=21"></script>
 </body>
 </html>"""
     return HTMLResponse(

@@ -18,8 +18,14 @@ import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.engine.completeness import evaluate as evaluate_completeness
-from src.engine.period import append_completion_markers, parse_period
+from src.engine.completeness import detect_ops, evaluate as evaluate_completeness
+from src.engine.disciplines import get_discipline_profile
+from src.engine.period import (
+    append_completion_markers,
+    append_completion_markers_by_line,
+    extract_paragraph_blocks,
+    parse_period,
+)
 from src.engine.store import extract_well_state_from_text, get_well_state, upsert_well_state
 from src.engine.text_rules import TYPO_RULES, VAGUE_PHRASES, spanish_residue
 
@@ -359,6 +365,194 @@ def check_well_profile(text: str, well_name: str) -> List[Dict[str, Any]]:
     return out
 
 
+def check_block_depth_continuity(events: List[Any]) -> List[Dict[str, Any]]:
+    """Valida coherencia de dirección y continuidad de profundidad entre viajes consecutivos."""
+    out: List[Dict[str, Any]] = []
+    trip_kw = re.compile(r"\b(rih|pooh|baj[oó]|sac[oó]|calibr[oó])\b", re.IGNORECASE)
+    range_rx = re.compile(
+        r"(?:desde|de)\s+(\d{3,5}(?:\.\d+)?)\s*ft\s+(?:hasta|a)\s+(\d{3,5}(?:\.\d+)?)\s*ft",
+        re.IGNORECASE,
+    )
+    to_only_rx = re.compile(r"\b(?:rih|pooh|baj[oó]|sac[oó])\b[^.\n]{0,40}?\bhasta\s+(\d{3,5}(?:\.\d+)?)\s*ft", re.IGNORECASE)
+    rih_kw = re.compile(r"\b(rih|baj[oó])\b", re.IGNORECASE)
+    pooh_kw = re.compile(r"\b(pooh|sac[oó])\b", re.IGNORECASE)
+
+    prev_depth: Optional[float] = None
+    prev_range: Optional[str] = None
+
+    for ev in events or []:
+        txt = ev.text or ""
+        if not trip_kw.search(txt):
+            continue
+        m = range_rx.search(txt)
+        ev_range = f"{ev.start}-{ev.end}"
+        if m:
+            d_from, d_to = float(m.group(1)), float(m.group(2))
+            if rih_kw.search(txt) and not pooh_kw.search(txt) and d_to < d_from - 5.0:
+                out.append(_finding(
+                    "tally", "warning", "🟠 DIRECCIÓN DE VIAJE INCONSISTENTE (RIH)",
+                    f"En {ev_range} indica RIH/bajó de {d_from:g} ft a {d_to:g} ft (la profundidad disminuye).",
+                    evidence_line=ev.line_start + 1, evidence_quote=_norm(m.group(0)),
+                    standard="Continuidad de sarta / Tally",
+                    suggestion="Verifique si la maniobra fue POOH o si las cotas están invertidas.",
+                    op="RIH",
+                ))
+            elif pooh_kw.search(txt) and not rih_kw.search(txt) and d_to > d_from + 5.0:
+                out.append(_finding(
+                    "tally", "warning", "🟠 DIRECCIÓN DE VIAJE INCONSISTENTE (POOH)",
+                    f"En {ev_range} indica POOH/sacó de {d_from:g} ft a {d_to:g} ft (la profundidad aumenta).",
+                    evidence_line=ev.line_start + 1, evidence_quote=_norm(m.group(0)),
+                    standard="Continuidad de sarta / Tally",
+                    suggestion="Verifique si la maniobra fue RIH o si las cotas están invertidas.",
+                    op="POOH",
+                ))
+
+            if prev_depth is not None and abs(d_from - prev_depth) > 5.0:
+                out.append(_finding(
+                    "tally", "warning", "🟠 SALTO DE PROFUNDIDAD ENTRE BLOQUES",
+                    f"El viaje anterior ({prev_range}) terminó en {prev_depth:g} ft, pero {ev_range} inicia en {d_from:g} ft "
+                    f"(diferencia de {abs(d_from - prev_depth):g} ft).",
+                    evidence_line=ev.line_start + 1, evidence_quote=_norm(m.group(0)),
+                    standard="Continuidad de sarta / Tally",
+                    suggestion=f"Verifique si faltó registrar un viaje entre {prev_depth:g} ft y {d_from:g} ft.",
+                    op="POOH" if pooh_kw.search(txt) else "RIH",
+                ))
+            prev_depth = d_to
+            prev_range = ev_range
+        else:
+            m_to = to_only_rx.search(txt)
+            if m_to:
+                prev_depth = float(m_to.group(1))
+                prev_range = ev_range
+    return out
+
+
+# Capacidades de referencia (API Spec 9A / valores típicos de fabricante en lb)
+SLICKLINE_WIRE_SPECS: Dict[str, Dict[str, int]] = {
+    "0.092": {"ips": 1547, "eips": 1830, "alloy": 1400},
+    "0.108": {"ips": 2109, "eips": 2490, "alloy": 1920},
+    "0.125": {"ips": 2794, "eips": 3300, "alloy": 2500},
+    "0.140": {"ips": 3500, "eips": 4100, "alloy": 3150},
+    "0.150": {"ips": 4000, "eips": 4650, "alloy": 3600},
+    "0.160": {"ips": 4550, "eips": 5250, "alloy": 4050},
+}
+
+
+def check_slickline(text: str) -> List[Dict[str, Any]]:
+    """Valida tensiones límite por calibre de alambre, martilleo, longitud de lubricador y pruebas de PCE."""
+    out: List[Dict[str, Any]] = []
+    sl_ctx = re.compile(
+        r"slick\s*line|l[ií]nea\s+de\s+acero|alambre\s+(?:de\s+)?0\.\d+|gauge\s*ring|anillo\s+calibrador|"
+        r"impresi[oó]n\s+de\s+plomo|\blib\b|bailer|pulling\s*tool|shifting\s*tool|stuffing\s*box|pack\s*off|"
+        r"rope\s*socket|martin\s*decker|spa[mn]g?\s*jar|knuckle\s*joint|swivel\s*joint",
+        re.IGNORECASE,
+    )
+    if not sl_ctx.search(text or ""):
+        return out
+
+    gauge_rx = re.compile(r"\b(0\.(?:092|108|125|140|150|160))\b")
+    alloy_rx = re.compile(r"\b(316l?|incoloy|supa\s*75|mp35n|inox(?:idable)?|alloy|h2s)\b", re.IGNORECASE)
+    eips_rx = re.compile(r"\beips\b", re.IGNORECASE)
+    tens_rx = re.compile(r"(?:tensi[oó]n(?:\s+m[aá]x(?:ima)?)?|overpull|jal[oó]n|pull)\s*[:=]?\s*(\d{3,5})\s*lbs?\b|\b(\d{3,5})\s*lbs?\s+de\s+tensi[oó]n", re.IGNORECASE)
+
+    global_gauge_m = gauge_rx.search(text)
+    global_gauge = global_gauge_m.group(1) if global_gauge_m else None
+    is_alloy_global = bool(alloy_rx.search(text))
+    is_eips_global = bool(eips_rx.search(text))
+
+    for m, line in _find_iter_line(text, tens_rx):
+        line_txt = text.splitlines()[line - 1] if line - 1 < len(text.splitlines()) else ""
+        if not (sl_ctx.search(line_txt) or global_gauge):
+            continue
+        val = int(m.group(1) or m.group(2))
+        lm = gauge_rx.search(line_txt)
+        gauge = lm.group(1) if lm else global_gauge
+        if not gauge or gauge not in SLICKLINE_WIRE_SPECS:
+            continue
+        if alloy_rx.search(line_txt) or is_alloy_global:
+            mat_key, mat_label = "alloy", "Aleación/316L"
+        elif eips_rx.search(line_txt) or is_eips_global:
+            mat_key, mat_label = "eips", "EIPS (acero al carbono)"
+        else:
+            mat_key, mat_label = "ips", "IPS (acero al carbono)"
+        mbl = SLICKLINE_WIRE_SPECS[gauge][mat_key]
+        safe = round(mbl * 0.60)
+        if val >= mbl:
+            out.append(_finding(
+                "wireline", "critical", "🔴 TENSIÓN EXCEDE RUPTURA DEL ALAMBRE",
+                f"Se reportó {val:,} lb en alambre {gauge}\" ({mat_label}); su ruptura mínima de referencia (MBL) es ~{mbl:,} lb "
+                f"(límite seguro 60%: ~{safe:,} lb).",
+                evidence_line=line, evidence_quote=_norm(m.group(0)),
+                standard="API Spec 9A / límite de trabajo Slickline",
+                suggestion="Verifique la lectura del Martin Decker, el calibre real del carrete y el certificado del fabricante.",
+                op="SLICKLINE",
+            ))
+        elif val > safe:
+            out.append(_finding(
+                "wireline", "warning", "🟠 TENSIÓN SOBRE LÍMITE SEGURO (60% MBL)",
+                f"Se reportó {val:,} lb en alambre {gauge}\" ({mat_label}), superando el 60% de MBL (~{safe:,} lb de {mbl:,} lb).",
+                evidence_line=line, evidence_quote=_norm(m.group(0)),
+                standard="API Spec 9A / práctica Slickline (≤ 60% MBL)",
+                suggestion="Registre inspección/corte de punta de alambre y wrap/torsion/pull test tras la corrida.",
+                op="SLICKLINE",
+            ))
+        else:
+            out.append(_finding(
+                "wireline", "success", "🟢 TENSIÓN DE ALAMBRE EN RANGO SEGURO",
+                f"{val:,} lb en alambre {gauge}\" ({mat_label}) está dentro del 60% MBL (~{safe:,} lb).",
+                evidence_line=line, evidence_quote=_norm(m.group(0)),
+                standard="API Spec 9A / práctica Slickline",
+                op="SLICKLINE",
+            ))
+
+    if re.search(r"\b(martill[eoó]|jarring|jars?)\b", text, re.IGNORECASE) and not re.search(
+        r"corte\s+de\s+(?:alambre|cable|punta)|(?:pull|wrap|torsion)\s*test|prueba\s+de\s+alambre", text, re.IGNORECASE
+    ):
+        out.append(_finding(
+            "wireline", "info", "🔵 MARTILLEO EN SLICKLINE: VERIFICAR ALAMBRE",
+            "Se reporta operación con martillo (jars), pero no se registra corte de punta ni prueba de alambre (torsion/wrap/pull test).",
+            standard="API Spec 9A / práctica recomendada de Slickline",
+            suggestion="Indique si se realizó corte de alambre (ej. 5 ft) o prueba de rope socket antes/después del martilleo.",
+            op="SLICKLINE",
+        ))
+
+    m_lub_len = re.search(r"lubricador(?:es)?[^.\n]{0,30}?(\d{1,3}(?:\.\d+)?)\s*(?:ft|pies)", text, re.IGNORECASE)
+    m_bha_len = re.search(r"(?:sarta|bha)[^.\n]{0,30}?(?:long(?:itud)?\.?\s*[:=]?\s*)(\d{1,3}(?:\.\d+)?)\s*(?:ft|pies)", text, re.IGNORECASE)
+    if m_lub_len and m_bha_len:
+        lub_ft, bha_ft = float(m_lub_len.group(1)), float(m_bha_len.group(1))
+        if lub_ft <= bha_ft:
+            out.append(_finding(
+                "wireline", "critical", "🔴 LUBRICADOR MÁS CORTO QUE LA SARTA (BHA)",
+                f"Lubricador de {lub_ft:g} ft no aloja una sarta de {bha_ft:g} ft para poder cerrar la válvula swab.",
+                evidence_line=_line_of(text, m_lub_len.group(0)),
+                evidence_quote=_norm(m_lub_len.group(0)),
+                standard="Seguridad de PCE / Slickline",
+                suggestion=f"Agregue secciones de lubricador para superar {bha_ft:g} ft de longitud total de sarta.",
+                op="SLICKLINE",
+            ))
+
+    lub_rx = re.compile(r"(?:lubricador|pce|stuffing\s*box)[^.\n]{0,60}?(\d{3,5})\s*psi", re.IGNORECASE)
+    for m, line in _find_iter_line(text, lub_rx):
+        line_txt = text.splitlines()[line - 1] if line - 1 < len(text.splitlines()) else ""
+        has_low = bool(re.search(r"\b(?:baja|2[5-9]\d|3[0-5]\d)\s*psi", line_txt, re.IGNORECASE))
+        has_time = bool(re.search(r"\d+\s*min", line_txt, re.IGNORECASE))
+        if not has_time or not has_low:
+            missing_bits = []
+            if not has_low:
+                missing_bits.append("prueba en baja (250–350 psi)")
+            if not has_time:
+                missing_bits.append("tiempo de estabilización (min)")
+            out.append(_finding(
+                "wireline", "warning", "🟠 PRUEBA DE LUBRICADOR / PCE INCOMPLETA",
+                f"En la prueba de PCE/lubricador falta especificar: {' y '.join(missing_bits)}.",
+                evidence_line=line, evidence_quote=_norm(line_txt[:100]),
+                standard="API Standard 53 / práctica PCE",
+                suggestion="Reporte baja (250–350 psi x 5–10 min) y alta al rating/MASP (x 10–15 min) con 0 psi de caída.",
+                op="SLICKLINE",
+            ))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # 3. Diff visual escapado
 # ---------------------------------------------------------------------------
@@ -398,7 +592,8 @@ def _norm_ai_findings(items: Any) -> List[Dict[str, Any]]:
         if sev not in SEV_ORDER:
             sev = "info"
         ev = f.get("evidence") if isinstance(f.get("evidence"), dict) else None
-        out.append(_finding(
+        rw = f.get("rewrite") if isinstance(f.get("rewrite"), dict) else None
+        item = _finding(
             agent=str(f.get("agent", "ai-auditor")),
             severity=sev,
             badge=str(f.get("badge", "ℹ️ HALLAZGO")),
@@ -408,13 +603,28 @@ def _norm_ai_findings(items: Any) -> List[Dict[str, Any]]:
             standard=f.get("standard"),
             suggestion=f.get("suggestion"),
             op=f.get("op"),
-        ))
+        )
+        if rw and rw.get("old") and rw.get("new"):
+            item["rewrite"] = {"old": str(rw["old"]), "new": str(rw["new"])}
+        out.append(item)
     return out
 
 
 # ---------------------------------------------------------------------------
 # 5. Orquestador
 # ---------------------------------------------------------------------------
+def _space_event_paragraphs(text: str) -> str:
+    """Inserta una línea en blanco entre bloques horarios consecutivos para facilitar la lectura."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    time_start = re.compile(r"^\s*(?:de\s+)?\d{1,2}:\d{2}\b", re.IGNORECASE)
+    out: List[str] = []
+    for line in lines:
+        if time_start.match(line) and out and out[-1].strip():
+            out.append("")
+        out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
 def run_audit(
     raw_text: str,
     period_start: str = "00:00",
@@ -424,48 +634,75 @@ def run_audit(
     well_name: str = "Yopo-1",
     use_ai: bool = True,
     use_well_state: bool = False,
+    persist_well_state: Optional[bool] = None,
+    baseline_text: Optional[str] = None,
+    mode: str = "auto",
+    discipline_override: Optional[str] = None,
+    context_hint: Optional[str] = None,
 ) -> Dict[str, Any]:
     raw_text = (raw_text or "").strip()
     findings: List[Dict[str, Any]] = []
     tips: List[str] = []
 
     period = parse_period(raw_text, period_start, period_end)
+    para_blocks = extract_paragraph_blocks(raw_text)
+    if mode == "fragment":
+        is_fragment = True
+    elif mode == "timed":
+        is_fragment = False
+    else:
+        is_fragment = (not period.events) and bool(para_blocks)
 
-    # -- cronología -------------------------------------------------------
-    for g in period.gaps():
+    effective_well = (period.meta.get("pozo") or period.meta.get("well") or well_name or "").strip()
+    is_isolated_well = effective_well.lower() in ("", "aislado", "— aislado —", "ninguno", "none")
+
+    detected_ops_raw = detect_ops(raw_text)
+    primary_op = (discipline_override or (detected_ops_raw[0] if detected_ops_raw else None))
+    disc_profile = get_discipline_profile(primary_op)
+
+    # -- cronología (solo si NO es modo fragmento sin horas) ---------------
+    if is_fragment:
         findings.append(_finding(
-            "chrono", "warning" if g["hours"] >= 0.5 else "info", "🟠 HUECO EN LA CRONOLOGÍA",
-            f"Hay {g['hours']} h sin registro entre las {g['from']} y las {g['to']}. "
-            f"En un DOR, ese tiempo debe clasificarse como operación, standby o NPT.",
-            suggestion="Agregue el evento faltante o clasifique el tiempo como standby/NPT.",
+            "chrono", "info", f"📝 MODO FRAGMENTO · {disc_profile['label'].upper()}",
+            f"Se analizaron {len(para_blocks) or 1} bloque(s) sin exigir horas ni encabezado completo.",
+            suggestion="Puede cambiar la disciplina arriba en Caja 3 o agregar HH:MM - HH:MM si es un DOR completo.",
+            op=primary_op,
         ))
-    for o in period.overlaps():
-        findings.append(_finding(
-            "chrono", "warning", "🟠 OPERACIONES SOLAPADAS",
-            f"{o['hours']} h de solape entre las {o['from']} y las {o['to']}. "
-            f"Si fueron simultáneas, indíquelo; si no, hay un error de hora.",
-            suggestion="Corrija la hora de fin del primer evento o la de inicio del segundo.",
-        ))
-    for iss in period.issues:
-        if iss["code"] in ("solape", "sin_hora", "duracion_cero", "cruza_medianoche", "inicio_tardio"):
-            if iss["code"] == "solape":
-                continue
-            sev = {"warning": "warning", "info": "info", "critical": "critical"}.get(iss["severity"], "info")
-            badge = {
-                "sin_hora": "🟠 EVENTO SIN HORA",
-                "duracion_cero": "🟠 DURACIÓN CERO",
-                "cruza_medianoche": "🔵 CRUZA MEDIANOCHE",
-                "inicio_tardio": "🔵 LAPSO PARCIAL",
-                "sin_eventos": "🔴 SIN EVENTOS",
-            }.get(iss["code"], "ℹ️ CRONOLOGÍA")
-            findings.append(_finding("chrono", sev, badge, iss["message"],
-                                     evidence_line=iss.get("line")))
-    if period.events and period.coverage_pct >= 99.5:
-        findings.append(_finding(
-            "chrono", "success", "🟢 LAPSO CUBIERTO",
-            f"Los {period.documented_hours} h del reporte cubren el {period.coverage_pct}% del lapso "
-            f"{period.as_dict()['window']['from']}-{period.as_dict()['window']['to']}, sin huecos.",
-        ))
+    else:
+        for g in period.gaps():
+            findings.append(_finding(
+                "chrono", "warning" if g["hours"] >= 0.5 else "info", "🟠 HUECO EN LA CRONOLOGÍA",
+                f"Hay {g['hours']} h sin registro entre las {g['from']} y las {g['to']}. "
+                f"En un DOR, ese tiempo debe clasificarse como operación, standby o NPT.",
+                suggestion="Agregue el evento faltante o clasifique el tiempo como standby/NPT.",
+            ))
+        for o in period.overlaps():
+            findings.append(_finding(
+                "chrono", "warning", "🟠 OPERACIONES SOLAPADAS",
+                f"{o['hours']} h de solape entre las {o['from']} y las {o['to']}. "
+                f"Si fueron simultáneas, indíquelo; si no, hay un error de hora.",
+                suggestion="Corrija la hora de fin del primer evento o la de inicio del segundo.",
+            ))
+        for iss in period.issues:
+            if iss["code"] in ("solape", "sin_hora", "duracion_cero", "cruza_medianoche", "inicio_tardio"):
+                if iss["code"] == "solape":
+                    continue
+                sev = {"warning": "warning", "info": "info", "critical": "critical"}.get(iss["severity"], "info")
+                badge = {
+                    "sin_hora": "🟠 EVENTO SIN HORA",
+                    "duracion_cero": "🟠 DURACIÓN CERO",
+                    "cruza_medianoche": "🔵 CRUZA MEDIANOCHE",
+                    "inicio_tardio": "🔵 LAPSO PARCIAL",
+                    "sin_eventos": "🔴 SIN EVENTOS",
+                }.get(iss["code"], "ℹ️ CRONOLOGÍA")
+                findings.append(_finding("chrono", sev, badge, iss["message"],
+                                         evidence_line=iss.get("line")))
+        if period.events and period.coverage_pct >= 99.5:
+            findings.append(_finding(
+                "chrono", "success", "🟢 LAPSO CUBIERTO",
+                f"Los {period.documented_hours} h del reporte cubren el {period.coverage_pct}% del lapso "
+                f"{period.as_dict()['window']['from']}-{period.as_dict()['window']['to']}, sin huecos.",
+            ))
 
     # -- IA (opcional) ----------------------------------------------------
     ai_status = {"connected": False, "provider": provider, "engine": "Reglas locales", "error": None}
@@ -473,7 +710,12 @@ def run_audit(
     if use_ai and api_key and provider != "none":
         try:
             from src.engine.qaqc_auditor import call_ai_spanish_audit
-            ai_res = call_ai_spanish_audit(raw_text, api_key=api_key, provider=provider, well_name=well_name)
+            ai_res = call_ai_spanish_audit(
+                raw_text, api_key=api_key, provider=provider,
+                well_name="Aislado" if is_isolated_well else effective_well,
+                discipline=primary_op, fragment_mode=is_fragment,
+                context_hint=context_hint,
+            )
             if ai_res and isinstance(ai_res.get("corrected_spanish"), str) and ai_res["corrected_spanish"].strip():
                 corrected = ai_res["corrected_spanish"].strip()
                 findings.extend(_norm_ai_findings(ai_res.get("agent_findings")))
@@ -507,7 +749,8 @@ def run_audit(
         check_dates(corrected),
         check_sacks(corrected),
         check_vague(corrected),
-        check_well_profile(corrected, well_name),
+        check_well_profile(corrected, effective_well) if not is_isolated_well else [],
+        check_slickline(corrected),
     ]
     for group in checks:
         findings.extend(group)
@@ -520,20 +763,44 @@ def run_audit(
             f["applied"] = True
 
     # -- completitud + continuidad del pozo ------------------------------
-    prior_state = get_well_state(well_name) if use_well_state else None
-    period_fixed = parse_period(corrected, period_start, period_end)
-    base = period_fixed if period_fixed.events else period
-    events_for_completeness = [{
-        "id": e.idx, "from": e.start, "to": e.end, "text": e.text, "line": e.line_start + 1,
-    } for e in base.events]
+    prior_state = get_well_state(effective_well) if (use_well_state and not is_isolated_well) else None
+    if is_fragment:
+        frag_blocks = extract_paragraph_blocks(corrected) or extract_paragraph_blocks(raw_text)
+        events_for_completeness = [{
+            "id": b["id"], "from": b["from"], "to": b["to"], "text": b["text"], "line": b["line"],
+        } for b in frag_blocks]
+        meta_ctx = dict(period.meta)
+        if not is_isolated_well:
+            meta_ctx.setdefault("pozo", effective_well)
+        comp = evaluate_completeness(
+            events_for_completeness, corrected, meta_ctx,
+            well_state=prior_state, fragment_mode=True, discipline_override=discipline_override,
+        )
+        markers_by_line: Dict[int, List[str]] = {}
+        for b in frag_blocks:
+            if b["id"] in comp["markers"]:
+                markers_by_line[b["line_end"]] = comp["markers"][b["id"]]
+        corrected = append_completion_markers_by_line(corrected, markers_by_line)
+    else:
+        period_fixed = parse_period(corrected, period_start, period_end)
+        base = period_fixed if period_fixed.events else period
+        findings.extend(check_block_depth_continuity(base.events))
+        events_for_completeness = [{
+            "id": e.idx, "from": e.start, "to": e.end, "text": e.text, "line": e.line_start + 1,
+        } for e in base.events]
 
-    meta_ctx = dict(period.meta)
-    meta_ctx.setdefault("pozo", well_name)
-    comp = evaluate_completeness(events_for_completeness, corrected, meta_ctx, well_state=prior_state)
-    corrected = append_completion_markers(corrected, comp["markers"])
+        meta_ctx = dict(period.meta)
+        if not is_isolated_well:
+            meta_ctx.setdefault("pozo", effective_well)
+        comp = evaluate_completeness(
+            events_for_completeness, corrected, meta_ctx,
+            well_state=prior_state, fragment_mode=False, discipline_override=discipline_override,
+        )
+        corrected = append_completion_markers(corrected, comp["markers"])
+        corrected = _space_event_paragraphs(corrected)
 
     updated_state = prior_state
-    if use_well_state:
+    if use_well_state and not is_isolated_well:
         if prior_state:
             ctx_parts = []
             if prior_state.get("tubular"):
@@ -546,13 +813,14 @@ def run_audit(
                 ctx_parts.append(f"fluido: {prior_state['fluid']}")
             if ctx_parts:
                 findings.append(_finding(
-                    "well", "info", f"🔵 CONTINUIDAD DEL POZO ({well_name})",
+                    "well", "info", f"🔵 CONTINUIDAD DEL POZO ({effective_well})",
                     "Se heredó contexto previo del pozo: " + " · ".join(ctx_parts) + ".",
                     standard="Continuidad operativa entre lapsos",
                 ))
+        should_persist = use_well_state if persist_well_state is None else bool(persist_well_state)
         extracted_state = extract_well_state_from_text(corrected)
-        if extracted_state:
-            updated_state = upsert_well_state(well_name, extracted_state)
+        if extracted_state and should_persist:
+            updated_state = upsert_well_state(effective_well, extracted_state)
 
     # Hallazgo resumen de completitud
     if comp["missing_required"]:
@@ -585,7 +853,7 @@ def run_audit(
             ))
 
     # -- diff y orden -----------------------------------------------------
-    diff_html = generate_diff_html(raw_text, corrected)
+    diff_html = generate_diff_html(baseline_text if baseline_text is not None else raw_text, corrected)
     findings.sort(key=lambda f: SEV_ORDER.get(f["severity"], 9))
 
     counters = {k: sum(1 for f in findings if f["severity"] == k) for k in SEV_ORDER}
@@ -607,7 +875,12 @@ def run_audit(
             "Cotas siempre con desde/hasta en ft MD y profundidad final del pozo.",
         ]
 
+    final_op = discipline_override or (comp["ops_detected"][0] if comp["ops_detected"] else primary_op)
+    final_disc = get_discipline_profile(final_op)
+
     return {
+        "mode": "fragment" if is_fragment else "timed",
+        "detected_discipline": {"code": final_disc["code"], "label": final_disc["label"]},
         "period": period.as_dict(),
         "visual_diff_html": diff_html,
         "corrected_spanish": corrected,

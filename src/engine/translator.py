@@ -3,8 +3,9 @@ import re
 import urllib.request
 import json
 from collections import Counter
-from typing import Dict, Any, Tuple, List
+from typing import Dict, Any, Tuple, List, Optional
 
+from src.engine.disciplines import get_discipline_profile
 from src.engine.llm_network import execute_llm_request, detect_provider
 from src.engine.learning_memory import select_relevant_examples
 from src.engine.text_rules import (
@@ -28,7 +29,7 @@ MANDATORY DIRECTIVES:
 3. ZERO SPANGLISH: every Spanish word, verb and preposition must become natural petroleum engineering English. Never output "toma of alimentos", "corte of cable", "conexiones of lineas", "bajo tension", "circulo pildora".
 4. STANDARD IADC ACRONYMS: POOH (Pulled Out Of Hole), RIH (Ran In Hole), M/U (Made Up), B/O (Broke Out), L/D (Laid Down), N/U (Nippled Up), N/D (Nippled Down), R/U (Rigged Up), R/D (Rigged Down), R/M (Rig Move), WOC (Waiting On Cement), HMBP (Hydro-Mechanical Bridge Plug), PJSM (Pre-Job Safety Meeting), PUW (Pick-Up Weight), SOW (Slack-Off Weight), ROTW (Rotating Weight).
 5. TERMINOLOGY: use the glossary below exactly; do not invent synonyms for standardized terms.
-6. PRESERVE NUMBERS AND TIMELINES EXACTLY: keep every HH:MM range, every psi, bbl, bpm, ppg, klb, ft, lb/ft, jts, %, °F and min. Do not convert units.
+6. PRESERVE NUMBERS, 24-HR TIMELINES, AND NORMALIZE DATES: keep every 24-hour HH:MM range (NEVER convert to AM/PM), convert "h" or "horas" after a time (e.g., "14:30 h") to "hrs" ("14:30 hrs"), and keep every psi, bbl, bpm, ppg, klb, ft, lb/ft, jts, %, °F and min without converting units. Normalize all dates to unambiguous international IADC DD-MMM-YYYY English format (e.g., "24/11/2026" -> "24-Nov-2026", "04 de mayo de 2026" -> "04-May-2026", "24-Dic-2026" -> "24-Dec-2026", "05-Ene-2026" -> "05-Jan-2026"). Never output ambiguous MM/DD/YYYY or DD/MM/YYYY numeric dates.
 7. INCOMPLETE FIELDS: the Spanish text may contain markers like "[completar: SWD, velocidad]". Translate the label, keep it bracketed and readable, e.g. "[complete: SWD, speed]". Never leave Spanish words inside a bracket.
 8. NEVER ADD information that is not in the Spanish text, and never remove a bracketed marker.
 
@@ -440,6 +441,78 @@ CONCEPT_ACRONYMS: List[Tuple[str, str]] = [
     ("NPT", r"\bnpt\b|tormenta"),
 ]
 
+_MONTH_NUM_EN = {
+    1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun",
+    7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec",
+}
+
+_MONTH_ES_EN = {
+    "ene": "Jan", "enero": "Jan",
+    "feb": "Feb", "febrero": "Feb",
+    "mar": "Mar", "marzo": "Mar",
+    "abr": "Apr", "abril": "Apr",
+    "may": "May", "mayo": "May",
+    "jun": "Jun", "junio": "Jun",
+    "jul": "Jul", "julio": "Jul",
+    "ago": "Aug", "agosto": "Aug",
+    "sep": "Sep", "sept": "Sep", "septiembre": "Sep", "setiembre": "Sep",
+    "oct": "Oct", "octubre": "Oct",
+    "nov": "Nov", "noviembre": "Nov",
+    "dic": "Dec", "diciembre": "Dec",
+}
+
+
+def normalize_dates_and_times_en(text: str) -> str:
+    """
+    Normaliza fechas al estándar internacional IADC (DD-MMM-YYYY en inglés, sin ambigüedad)
+    y horas de 24h ("14:30 h" / "14:30 horas" -> "14:30 hrs").
+    """
+    out = text or ""
+
+    def _num_date(m: re.Match) -> str:
+        d, mo, y = int(m.group(1)), int(m.group(2)), m.group(3)
+        if 1 <= d <= 31 and 1 <= mo <= 12:
+            return f"{d:02d}-{_MONTH_NUM_EN[mo]}-{y}"
+        return m.group(0)
+
+    # DD/MM/YYYY o DD-MM-YYYY -> DD-MMM-YYYY
+    out = re.sub(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", _num_date, out)
+
+    # "24 de noviembre de 2026" o "24-Dic-2026" -> "24-Nov-2026" / "24-Dec-2026"
+    def _es_month_date(m: re.Match) -> str:
+        d = int(m.group(1))
+        mon_raw = m.group(2).lower()
+        y = m.group(3)
+        mon_en = _MONTH_ES_EN.get(mon_raw)
+        if mon_en and 1 <= d <= 31:
+            return f"{d:02d}-{mon_en}-{y}"
+        return m.group(0)
+
+    month_names = "|".join(sorted(_MONTH_ES_EN.keys(), key=len, reverse=True))
+    out = re.sub(
+        rf"\b(\d{{1,2}})\s*(?:de\s+|[-/])({month_names})(?:\s+de\s+|[-/])(20\d{{2}})\b",
+        _es_month_date,
+        out,
+        flags=re.IGNORECASE,
+    )
+
+    # Horas 24h: "14:30 h" / "14:30 horas" -> "14:30 hrs" (sin tocar "ft/h", "jts/h", "1.5/10 h")
+    out = re.sub(r"(?<![/\d.])(\b\d{1,2}:\d{2})\s*(?:horas?|hrs?|h)\b", r"\1 hrs", out, flags=re.IGNORECASE)
+    return out
+
+
+def _space_event_paragraphs_en(text: str) -> str:
+    """Inserta una línea en blanco entre bloques horarios consecutivos en la salida inglesa."""
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    time_start = re.compile(r"^\s*\d{1,2}:\d{2}\b")
+    out: List[str] = []
+    for line in lines:
+        if time_start.match(line) and out and out[-1].strip():
+            out.append("")
+        out.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
 _NOTICE_SPLIT = re.compile(r"^-{2,}\s*\[BORRADOR.*$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -546,8 +619,13 @@ def detect_llm_provider(api_key: str, requested_provider: str = "auto") -> str:
     return detect_provider(api_key, requested="auto")
 
 
-def _translation_user_prompt(text: str, well_name: str) -> str:
-    examples = select_relevant_examples(text, limit=2)
+def _translation_user_prompt(
+    text: str,
+    well_name: str,
+    discipline: Optional[str] = None,
+    style: str = "iadc",
+) -> str:
+    examples = select_relevant_examples(text, ops=[discipline] if discipline else None, limit=2)
     ex_block = ""
     if examples:
         blocks = []
@@ -563,10 +641,21 @@ def _translation_user_prompt(text: str, well_name: str) -> str:
                 + "\n---\n".join(blocks)
                 + "\n\n"
             )
-    return f"{ex_block}Translate these Spanish operational notes for Well '{well_name}':\n\n{text}"
+    prof = get_discipline_profile(discipline)
+    style_note = (
+        "OUTPUT STYLE: Clear technical SPE narrative sentences preserving standard oilfield acronyms and exact measurements."
+        if style == "narrative"
+        else "OUTPUT STYLE: Concise IADC/OpenWells telegraphic DOR style (e.g., RIH w/, @, M/U, B/O, L/D, POOH, w/ 0 psi bleed-off)."
+    )
+    return (
+        f"DISCIPLINE FOCUS ({prof['label']}):\n{prof['translator_glossary']}\n"
+        f"{style_note}\n\n"
+        f"{ex_block}Translate these Spanish operational notes for Well '{well_name}':\n\n{text}"
+    )
 
 
-def call_deepseek_translation(text: str, api_key: str, well_name: str = "Well", model: str = "deepseek-chat") -> str:
+def call_deepseek_translation(text: str, api_key: str, well_name: str = "Well", model: str = "deepseek-chat",
+                              discipline: Optional[str] = None, style: str = "iadc") -> str:
     """
     Translates using DeepSeek (DeepSeek-V3 / deepseek-chat).
     OpenAI-compatible endpoint, high intelligence, extremely cost-effective (~$0.14/1M tokens).
@@ -580,7 +669,7 @@ def call_deepseek_translation(text: str, api_key: str, well_name: str = "Well", 
         "model": model,
         "messages": [
             {"role": "system", "content": ELITE_IADC_SYSTEM_PROMPT},
-            {"role": "user", "content": _translation_user_prompt(text, well_name)}
+            {"role": "user", "content": _translation_user_prompt(text, well_name, discipline=discipline, style=style)}
         ],
         "temperature": 0.05,
         "max_tokens": 8192
@@ -592,7 +681,8 @@ def call_deepseek_translation(text: str, api_key: str, well_name: str = "Well", 
     raise ValueError("DeepSeek returned an empty response")
 
 
-def call_openai_translation(text: str, api_key: str, well_name: str = "Well", model: str = "gpt-4o-mini") -> str:
+def call_openai_translation(text: str, api_key: str, well_name: str = "Well", model: str = "gpt-4o-mini",
+                            discipline: Optional[str] = None, style: str = "iadc") -> str:
     """
     Translates using OpenAI (GPT-4o-mini or GPT-4o) with strict 1:1 zero-omission directives.
     Ultra-reliable, 99.99% uptime, zero 503 errors.
@@ -606,7 +696,7 @@ def call_openai_translation(text: str, api_key: str, well_name: str = "Well", mo
         "model": model,
         "messages": [
             {"role": "system", "content": ELITE_IADC_SYSTEM_PROMPT},
-            {"role": "user", "content": _translation_user_prompt(text, well_name)}
+            {"role": "user", "content": _translation_user_prompt(text, well_name, discipline=discipline, style=style)}
         ],
         "temperature": 0.05,
         "max_tokens": 8192
@@ -618,7 +708,8 @@ def call_openai_translation(text: str, api_key: str, well_name: str = "Well", mo
     raise ValueError("OpenAI returned an empty response")
 
 
-def call_groq_translation(text: str, api_key: str, well_name: str = "Well", model: str = "llama-3.3-70b-versatile") -> str:
+def call_groq_translation(text: str, api_key: str, well_name: str = "Well", model: str = "llama-3.3-70b-versatile",
+                          discipline: Optional[str] = None, style: str = "iadc") -> str:
     """
     Translates using Groq (Llama 3.3 70B).
     Blazing fast (~500 tokens/sec), open-weights intelligence, highly resilient.
@@ -632,7 +723,7 @@ def call_groq_translation(text: str, api_key: str, well_name: str = "Well", mode
         "model": model,
         "messages": [
             {"role": "system", "content": ELITE_IADC_SYSTEM_PROMPT},
-            {"role": "user", "content": _translation_user_prompt(text, well_name)}
+            {"role": "user", "content": _translation_user_prompt(text, well_name, discipline=discipline, style=style)}
         ],
         "temperature": 0.05,
         "max_tokens": 8192
@@ -644,7 +735,8 @@ def call_groq_translation(text: str, api_key: str, well_name: str = "Well", mode
     raise ValueError("Groq returned an empty response")
 
 
-def call_anthropic_translation(text: str, api_key: str, well_name: str = "Well", model: str = "claude-3-5-haiku-20241022") -> str:
+def call_anthropic_translation(text: str, api_key: str, well_name: str = "Well", model: str = "claude-3-5-haiku-20241022",
+                               discipline: Optional[str] = None, style: str = "iadc") -> str:
     """
     Translates using Anthropic Claude (Claude 3.5 Haiku / Sonnet).
     Industry benchmark for nuanced technical writing and zero hallucination.
@@ -660,7 +752,7 @@ def call_anthropic_translation(text: str, api_key: str, well_name: str = "Well",
         "max_tokens": 8192,
         "system": ELITE_IADC_SYSTEM_PROMPT,
         "messages": [
-            {"role": "user", "content": _translation_user_prompt(text, well_name)}
+            {"role": "user", "content": _translation_user_prompt(text, well_name, discipline=discipline, style=style)}
         ],
         "temperature": 0.05
     }
@@ -672,10 +764,11 @@ def call_anthropic_translation(text: str, api_key: str, well_name: str = "Well",
     raise ValueError("Anthropic returned an empty response")
 
 
-def call_gemini_translation(text: str, api_key: str, well_name: str = "Well") -> Tuple[str, str]:
+def call_gemini_translation(text: str, api_key: str, well_name: str = "Well",
+                            discipline: Optional[str] = None, style: str = "iadc") -> Tuple[str, str]:
     """Gemini con dos modelos reales, error explícito por modelo y SSL del módulo de red."""
     errors: List[str] = []
-    prompt = _translation_user_prompt(text, well_name)
+    prompt = _translation_user_prompt(text, well_name, discipline=discipline, style=style)
     for model in MODELS_GEMINI:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key.strip()}"
         payload = {
@@ -717,6 +810,8 @@ def translate_to_iadc_english(
     provider: str = "auto",
     well_name: str = "Well",
     force_offline: bool = False,
+    discipline: Optional[str] = None,
+    style: str = "iadc",
 ) -> Tuple[str, str, Dict[str, Any]]:
     """
     Traduce a inglés IADC. Si hay clave, usa el proveedor elegido y NUNCA
@@ -735,18 +830,19 @@ def translate_to_iadc_english(
 
     if not force_offline and effective_key and selected not in ("none", "auto"):
         callers = {
-            "deepseek": lambda: call_deepseek_translation(spanish_text, effective_key, well_name=well_name),
-            "openai": lambda: call_openai_translation(spanish_text, effective_key, well_name=well_name),
-            "anthropic": lambda: call_anthropic_translation(spanish_text, effective_key, well_name=well_name),
-            "groq": lambda: call_groq_translation(spanish_text, effective_key, well_name=well_name),
+            "deepseek": lambda: call_deepseek_translation(spanish_text, effective_key, well_name=well_name, discipline=discipline, style=style),
+            "openai": lambda: call_openai_translation(spanish_text, effective_key, well_name=well_name, discipline=discipline, style=style),
+            "anthropic": lambda: call_anthropic_translation(spanish_text, effective_key, well_name=well_name, discipline=discipline, style=style),
+            "groq": lambda: call_groq_translation(spanish_text, effective_key, well_name=well_name, discipline=discipline, style=style),
         }
         try:
             if selected == "gemini":
-                translated, label = call_gemini_translation(spanish_text, effective_key, well_name=well_name)
+                translated, label = call_gemini_translation(spanish_text, effective_key, well_name=well_name, discipline=discipline, style=style)
             elif selected in callers:
                 translated, label = callers[selected](), PROVIDER_LABEL[selected]
             else:
                 raise RuntimeError(f"Proveedor no soportado: {selected}")
+            translated = _space_event_paragraphs_en(normalize_dates_and_times_en(translated))
             return translated, label, audit_translation_qaqc(translated, spanish_text)
         except Exception as e:
             err = str(e)[:220]
@@ -755,7 +851,7 @@ def translate_to_iadc_english(
                 f"Detalle: {err}\n\n"
                 f"--- [BORRADOR OFFLINE — NO USAR COMO DOR FINAL] ---\n\n"
             )
-            draft = offline_standardized_translation(spanish_text)
+            draft = _space_event_paragraphs_en(normalize_dates_and_times_en(offline_standardized_translation(spanish_text)))
             qaqc = audit_translation_qaqc(draft, spanish_text)
             qaqc["findings"].insert(0, {
                 "agent": "translation-qaqc", "severity": "critical",
@@ -773,7 +869,7 @@ def translate_to_iadc_english(
         "Configure una clave en la barra superior para traducir con IA.\n\n"
         "--- [BORRADOR — NO USAR COMO DOR FINAL] ---\n\n"
     )
-    draft = offline_standardized_translation(spanish_text)
+    draft = _space_event_paragraphs_en(normalize_dates_and_times_en(offline_standardized_translation(spanish_text)))
     qaqc = audit_translation_qaqc(draft, spanish_text)
     qaqc["findings"].insert(0, {
         "agent": "translation-qaqc", "severity": "warning",

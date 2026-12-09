@@ -35,6 +35,7 @@ def _clean_findings(findings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             "quote": ev.get("quote"),
             "standard": f.get("standard") or "",
             "suggestion": f.get("suggestion") or "",
+            "review_status": f.get("review_status") or ("Auto-aplicado" if f.get("applied") else "Pendiente"),
         })
     return out
 
@@ -80,9 +81,9 @@ def build_docx(payload: Dict[str, Any]) -> bytes:
     doc.add_paragraph()
     doc.add_heading("1. Hallazgos de la auditoría", level=1)
     if findings:
-        ft = doc.add_table(rows=1, cols=4)
+        ft = doc.add_table(rows=1, cols=5)
         ft.style = "Table Grid"
-        for i, h in enumerate(["Gravedad", "Hallazgo", "Evidencia / norma", "Corrección"]):
+        for i, h in enumerate(["Gravedad", "Hallazgo", "Evidencia / norma", "Corrección", "Estado"]):
             cell = ft.rows[0].cells[i]
             cell.text = h
             for paragraph in cell.paragraphs:
@@ -101,6 +102,7 @@ def build_docx(payload: Dict[str, Any]) -> bytes:
                 ev += f"Norma: {f['standard']}"
             cells[2].text = ev.strip()
             cells[3].text = f["suggestion"]
+            cells[4].text = f["review_status"]
         for row in ft.rows:
             for cell in row.cells:
                 for paragraph in cell.paragraphs:
@@ -183,12 +185,12 @@ def build_xlsx(payload: Dict[str, Any]) -> bytes:
         ops.column_dimensions[col].width = width
 
     fws = wb.create_sheet("Hallazgos")
-    fws.append(["Gravedad", "Hallazgo", "Agente", "Mensaje", "Línea", "Cita", "Norma", "Corrección"])
+    fws.append(["Gravedad", "Hallazgo", "Agente", "Mensaje", "Línea", "Cita", "Norma", "Corrección", "Estado"])
     for f in _clean_findings(p.get("findings") or []):
         fws.append([SEVERITY_LABEL.get(f["severity"], f["severity"]), f["badge"], f["agent"],
-                    f["message"], f["line"], f["quote"], f["standard"], f["suggestion"]])
+                    f["message"], f["line"], f["quote"], f["standard"], f["suggestion"], f["review_status"]])
     style_header(fws)
-    for col, width in zip("ABCDEFGH", (12, 38, 20, 70, 7, 45, 30, 50)):
+    for col, width in zip("ABCDEFGHI", (12, 38, 20, 70, 7, 45, 30, 50, 22)):
         fws.column_dimensions[col].width = width
     for row in fws.iter_rows(min_row=2):
         for cell in row:
