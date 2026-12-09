@@ -421,7 +421,7 @@ async def index():
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=25">
+    <link rel="stylesheet" href="/static/app.css?v=26">
 </head>
 <body>
     <svg class="svg-sprite" style="display:none;" aria-hidden="true">
@@ -496,6 +496,14 @@ async def index():
             </div>
         </div>
         <div class="tabs-bar" id="tabsBar"></div>
+        <div id="noApiBanner" class="no-api-banner" style="display:none;">
+            <span class="no-api-msg"><svg class="ui-ico"><use href="#i-key"/></svg> <b>Sin clave de IA:</b> RigMind audita con reglas locales. Para auditoría y traducción con IA, pega tu API Key en <b>Conectar IA ▾</b> (arriba a la derecha ↗).</span>
+            <div class="no-api-actions">
+                <button type="button" class="btn btn-compact no-api-cta" onclick="openApiVaultFromBanner(event)"><svg class="ui-ico"><use href="#i-key"/></svg> Ingresar clave</button>
+                <button type="button" class="btn btn-ghost btn-compact" onclick="openHelpModal('ai')"><svg class="ui-ico"><use href="#i-help"/></svg> Ver tutorial</button>
+                <button type="button" class="no-api-close" onclick="dismissNoApiBanner()" title="Ocultar aviso en esta sesión">✕</button>
+            </div>
+        </div>
         <div class="header-progress-track">
             <div class="progress-bar" id="maturityProgressBar"></div>
         </div>
@@ -715,7 +723,7 @@ async def index():
                 <button type="button" class="help-tab-btn active" data-tab="flow" onclick="switchHelpTab('flow')">🚀 Flujo (4 pasos)</button>
                 <button type="button" class="help-tab-btn" data-tab="tips" onclick="switchHelpTab('tips')">🎯 Trucos del editor</button>
                 <button type="button" class="help-tab-btn" data-tab="keys" onclick="switchHelpTab('keys')">⌨️ Atajos</button>
-                <button type="button" class="help-tab-btn" data-tab="ai" onclick="switchHelpTab('ai')">🔑 IA y Exportación</button>
+                <button type="button" class="help-tab-btn" data-tab="ai" onclick="switchHelpTab('ai')">🔑 Tutorial API</button>
             </div>
             <div class="modal-body help-modal-body">
                 <div class="help-pane active" id="helpPane-flow">
@@ -741,9 +749,16 @@ async def index():
                     </div>
                 </div>
                 <div class="help-pane" id="helpPane-ai">
-                    <div class="help-step"><b>🤖 5 Proveedores de IA soportados:</b> DeepSeek (V3/R1), OpenAI (GPT-4o), Anthropic (Claude 3.5), Groq (Llama 3.3) y Google Gemini. El botón <code>🔑 Conectar IA ▾</code> detecta el proveedor automáticamente por el formato de la clave.</div>
-                    <div class="help-step"><b>🛡️ Modo sin clave (Offline):</b> Sin API key, RigMind sigue auditando reglas de ingeniería, cronología, aritmética de tapones/juntas y traduce con el diccionario técnico offline.</div>
-                    <div class="help-step"><b>📑 Pestañas locales:</b> Puedes trabajar varios pozos o turnos en paralelo en la barra de pestañas; tu progreso se conserva en el navegador.</div>
+                    <div class="help-step"><b>Paso 1 — Obtén una API Key (toma ~1 minuto):</b>
+                        <ul class="help-api-list">
+                            <li><b>Google Gemini</b> (capa gratuita para pruebas): entra a <code>aistudio.google.com</code> → <i>Get API key</i> → <i>Create API key</i> (empieza por <code>AIza...</code>).</li>
+                            <li><b>Groq / Llama 3.3</b> (muy rápido, capa gratuita): entra a <code>console.groq.com</code> → <i>API Keys</i> → <i>Create API Key</i> (empieza por <code>gsk_...</code>).</li>
+                            <li><b>DeepSeek V3/R1</b> (muy económico para reportes largos): entra a <code>platform.deepseek.com</code> → <i>API keys</i> → <i>Create new API key</i> (<code>sk-...</code>).</li>
+                            <li><b>OpenAI (GPT-4o)</b> o <b>Anthropic (Claude 3.5)</b>: desde <code>platform.openai.com/api-keys</code> o <code>console.anthropic.com</code>.</li>
+                        </ul>
+                    </div>
+                    <div class="help-step"><b>Paso 2 — Pégala en RigMind (arriba a la derecha ↗):</b> Haz clic en el botón ámbar <b>Conectar IA ▾</b> → deja <i>Auto-Detectar</i> (o elige tu proveedor) → pega la clave → presiona <b>💾</b>. RigMind probará la conexión al instante.</div>
+                    <div class="help-step"><b>🛡️ ¿Y si no tengo clave?</b> Puedes usar la app igual: valida cronología, lapsos, aritmética, completitud por disciplina y traduce con el diccionario técnico offline.</div>
                 </div>
             </div>
         </div>
@@ -768,7 +783,7 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=24"></script>
+    <script src="/static/app.js?v=26"></script>
 </body>
 </html>"""
     return HTMLResponse(

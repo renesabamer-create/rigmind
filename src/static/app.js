@@ -316,6 +316,35 @@ function renderApiVault() {
       '<button type="button" class="btn-vault-save" onclick="saveApiKeyClient()" title="Probar y guardar">💾</button>' +
       '</div>';
   }
+  syncNoApiBanner();
+}
+
+function syncNoApiBanner() {
+  const banner = $('noApiBanner');
+  if (!banner) return;
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem('rigmind_hide_noapi_banner') === '1'; } catch (e) {}
+  const hasAnyKey = Boolean(getClientApiKey()) || Boolean(window._serverHasApiKey);
+  banner.style.display = (!hasAnyKey && !dismissed) ? 'flex' : 'none';
+}
+
+function dismissNoApiBanner() {
+  const banner = $('noApiBanner');
+  if (banner) banner.style.display = 'none';
+  try { sessionStorage.setItem('rigmind_hide_noapi_banner', '1'); } catch (e) {}
+}
+
+function openApiVaultFromBanner(e) {
+  if (e) e.stopPropagation();
+  const pop = $('apiVaultPopover');
+  if (pop) pop.classList.add('open');
+  const pill = document.querySelector('#apiVaultContainer .vault-warn');
+  if (pill) {
+    pill.classList.add('vault-pulse');
+    setTimeout(() => pill.classList.remove('vault-pulse'), 1800);
+  }
+  const inp = $('secureApiKeyInput');
+  if (inp) setTimeout(() => inp.focus(), 20);
 }
 
 async function saveApiKeyClient() {
@@ -408,6 +437,8 @@ async function syncApiStatusFromServer() {
     const res = await fetch('/api/config/api-key-status');
     const d = await res.json();
     if (d.has_key) {
+      window._serverHasApiKey = true;
+      syncNoApiBanner();
       const prov = d.provider || 'ia';
       const label = PROVIDER_LABEL[prov] || prov.toUpperCase();
       const badge = $('rigStatusBadge');
@@ -3298,6 +3329,8 @@ window.cycleLayoutMode = cycleLayoutMode;
 window.toggleTheme = toggleTheme;
 window.openHelpModal = openHelpModal;
 window.switchHelpTab = switchHelpTab;
+window.openApiVaultFromBanner = openApiVaultFromBanner;
+window.dismissNoApiBanner = dismissNoApiBanner;
 window.toggleBoxCollapse = toggleBoxCollapse;
 window.focusHorizontalPair = focusHorizontalPair;
 window.hideBlankPopover = hideBlankPopover;

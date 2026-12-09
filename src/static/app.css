@@ -1896,3 +1896,61 @@
             border-color: var(--cyan);
             box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.14), var(--shadow-card);
         }
+
+        /* No-API Key Notice Banner & Tutorial List */
+        .no-api-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 6px;
+            padding: 6px 10px;
+            border-radius: 7px;
+            background: rgba(245, 158, 11, 0.1);
+            border: 1px solid rgba(245, 158, 11, 0.38);
+            font-size: 0.76rem;
+            color: var(--text-main);
+        }
+        .no-api-msg {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        .no-api-msg .ui-ico {
+            color: var(--amber);
+        }
+        .no-api-actions {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .no-api-cta {
+            background: linear-gradient(135deg, #F59E0B, #D97706);
+            color: #0B0F14;
+            border: none;
+            font-weight: 700;
+        }
+        .no-api-close {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 0.82rem;
+            padding: 2px 5px;
+        }
+        .no-api-close:hover { color: var(--text-main); }
+        .vault-warn.vault-pulse {
+            box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.55);
+        }
+        .help-api-list {
+            margin: 6px 0 0 18px;
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        html[data-theme="light"] .no-api-banner {
+            background: rgba(245, 158, 11, 0.12);
+            border-color: rgba(217, 119, 6, 0.4);
+        }
