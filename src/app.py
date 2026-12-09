@@ -421,7 +421,7 @@ async def index():
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=22">
+    <link rel="stylesheet" href="/static/app.css?v=23">
 </head>
 <body>
 
@@ -456,6 +456,8 @@ async def index():
             </div>
 
             <div class="header-right">
+                <button class="btn btn-ghost btn-compact" id="btnThemeToggle" onclick="toggleTheme()" title="Cambiar entre Modo Oscuro y Modo Claro">☀️</button>
+                <button class="btn btn-ghost btn-compact" id="btnHelpModal" onclick="openHelpModal()" title="Guía rápida de uso y atajos de teclado">❓ Ayuda</button>
                 <button class="btn btn-ghost btn-compact" id="btnLayoutMode" onclick="cycleLayoutMode()" title="Cambiar distribución: Horizontal (Carril) | 2×2 Clásica | Enfoque Revisión (2+3) | Enfoque Traducción (2+4)">↔️ Horizontal</button>
                 <div class="completeness-pill" id="completenessPill" title="Pegue el reporte y presione '⚡ 1. Auditar' para ver completitud">
                     <span>📊</span>
@@ -673,6 +675,51 @@ async def index():
         </div>
     </div>
 
+    <!-- MODAL: AYUDA Y GUÍA RÁPIDA -->
+    <div id="helpModal" class="modal-backdrop" style="display:none;" onclick="if(event.target===this) closeModal('helpModal')">
+        <div class="modal-card help-modal-card">
+            <div class="modal-head">
+                <span>❓ Guía Rápida — RigMind</span>
+                <button class="btn btn-ghost btn-compact" onclick="closeModal('helpModal')">✕</button>
+            </div>
+            <div class="help-tabs-row">
+                <button type="button" class="help-tab-btn active" data-tab="flow" onclick="switchHelpTab('flow')">🚀 Flujo (4 pasos)</button>
+                <button type="button" class="help-tab-btn" data-tab="tips" onclick="switchHelpTab('tips')">🎯 Trucos del editor</button>
+                <button type="button" class="help-tab-btn" data-tab="keys" onclick="switchHelpTab('keys')">⌨️ Atajos</button>
+                <button type="button" class="help-tab-btn" data-tab="ai" onclick="switchHelpTab('ai')">🔑 IA y Exportación</button>
+            </div>
+            <div class="modal-body help-modal-body">
+                <div class="help-pane active" id="helpPane-flow">
+                    <div class="help-step"><b>1. Pega tu reporte o nota libre en Caja 1:</b> Puedes pegar un turno completo con horas (<code>00:00 - 24:00</code>) o una nota suelta sin horas (el modo <i>Auto</i> lo detecta solo).</div>
+                    <div class="help-step"><b>2. Audita (<code>⚡ 1. Auditar Reporte</code>):</b> RigMind detecta automáticamente la disciplina (Slickline, Wireline, Workover, HMBP, Bombeo, P&amp;A, etc.), corrige redacción en <b>Caja 2</b> y lista errores/pendientes en <b>Caja 3</b>.</div>
+                    <div class="help-step"><b>3. Completa o descarta en Caja 2 y 3:</b> Llena los marcadores ámbar <code>[completar: ...]</code> o quítalos con un clic si no aplican al bloque.</div>
+                    <div class="help-step"><b>4. Traduce y exporta (<code>🚀 2. Traducir</code>):</b> Convierte Caja 2 a inglés técnico IADC o Narrativo en <b>Caja 4</b>, verifica QA/QC numérico y exporta a Word, Excel o DOR bilingüe.</div>
+                </div>
+                <div class="help-pane" id="helpPane-tips">
+                    <div class="help-step"><b>✍️ Popover sobre <code>[completar: ...]</code>:</b> Haz clic dentro de cualquier marcador naranja o salta con <code>Tab</code>. Podrás escribir el dato y presionar <code>Enter</code>, usar chips rápidos (<code>0.125"</code>, <code>3000 psi...</code>) o eliminarlo con <b>🗑️ Quitar</b>.</div>
+                    <div class="help-step"><b>🎯 Auditar / Re-traducir un solo párrafo:</b> Si editas solo un bloque horario, usa <b>🎯 Auditar párrafo</b> (Caja 1) o <b>🎯 Re-traducir párrafo</b> (Caja 4) para actualizar solo ese bloque sin regenerar todo el reporte.</div>
+                    <div class="help-step"><b>🔗 Sincronización triple (1 ↔ 2 ↔ 4):</b> Al hacer clic en un párrafo, las otras cajas resaltan en cian el bloque equivalente y hacen scroll automático.</div>
+                    <div class="help-step"><b>↔️ Carril Horizontal y Acordeón:</b> Usa los accesos <code>1↔2</code>, <code>2↔3</code>, <code>2↔4</code> arriba de las cajas, o el botón <code>◀</code> en cualquier caja para colapsarla.</div>
+                </div>
+                <div class="help-pane" id="helpPane-keys">
+                    <div class="help-kbd-grid">
+                        <div class="help-kbd-row"><kbd>Ctrl</kbd> + <kbd>Enter</kbd><span>Auditar reporte completo (desde Caja 1)</span></div>
+                        <div class="help-kbd-row"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd><span>Traducir a Inglés IADC (desde Caja 2)</span></div>
+                        <div class="help-kbd-row"><kbd>Tab</kbd> / <kbd>Alt</kbd> + <kbd>N</kbd><span>Saltar al siguiente <code>[completar: ...]</code> y abrir popover</span></div>
+                        <div class="help-kbd-row"><kbd>Enter</kbd><span>Aplicar valor dentro del popover de completar</span></div>
+                        <div class="help-kbd-row"><kbd>Esc</kbd><span>Cerrar popover o modal activo</span></div>
+                        <div class="help-kbd-row"><kbd>Ctrl</kbd> + <kbd>S</kbd><span>Guardar o actualizar el reporte en el historial</span></div>
+                    </div>
+                </div>
+                <div class="help-pane" id="helpPane-ai">
+                    <div class="help-step"><b>🤖 5 Proveedores de IA soportados:</b> DeepSeek (V3/R1), OpenAI (GPT-4o), Anthropic (Claude 3.5), Groq (Llama 3.3) y Google Gemini. El botón <code>🔑 Conectar IA ▾</code> detecta el proveedor automáticamente por el formato de la clave.</div>
+                    <div class="help-step"><b>🛡️ Modo sin clave (Offline):</b> Sin API key, RigMind sigue auditando reglas de ingeniería, cronología, aritmética de tapones/juntas y traduce con el diccionario técnico offline.</div>
+                    <div class="help-step"><b>📑 Pestañas locales:</b> Puedes trabajar varios pozos o turnos en paralelo en la barra de pestañas; tu progreso se conserva en el navegador.</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- POPOVER FLOTANTE DE ACCIONES RÁPIDAS PARA [completar: ...] -->
     <div id="blankQuickPopover" class="blank-popover" style="display:none;" role="dialog" aria-label="Acciones rápidas para completar campo" onclick="event.stopPropagation()">
         <div class="blank-pop-head">
@@ -692,7 +739,7 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=22"></script>
+    <script src="/static/app.js?v=23"></script>
 </body>
 </html>"""
     return HTMLResponse(

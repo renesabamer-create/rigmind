@@ -111,6 +111,39 @@ function cycleLayoutMode() {
   applyLayoutMode(next.key);
 }
 
+const THEME_STORAGE_KEY = 'rigmind_theme_v1';
+
+function applyTheme(theme) {
+  const t = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', t);
+  const btn = $('btnThemeToggle');
+  if (btn) {
+    btn.innerText = t === 'light' ? '🌙' : '☀️';
+    btn.title = t === 'light' ? 'Cambiar a Modo Oscuro' : 'Cambiar a Modo Claro';
+  }
+  try { localStorage.setItem(THEME_STORAGE_KEY, t); } catch (e) {}
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'dark';
+  applyTheme(cur === 'light' ? 'dark' : 'light');
+}
+
+function switchHelpTab(tabKey) {
+  document.querySelectorAll('.help-tab-btn').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-tab') === tabKey);
+  });
+  document.querySelectorAll('.help-pane').forEach((p) => {
+    p.classList.toggle('active', p.id === 'helpPane-' + tabKey);
+  });
+}
+
+function openHelpModal(tabKey) {
+  switchHelpTab(tabKey || 'flow');
+  const modal = $('helpModal');
+  if (modal) modal.style.display = 'flex';
+}
+
 function closeDropdowns() {
   document.querySelectorAll('.dropdown-menu.open').forEach((m) => m.classList.remove('open'));
   const pop = $('apiVaultPopover');
@@ -3077,6 +3110,10 @@ document.addEventListener('DOMContentLoaded', () => {
   initWorkspaceTabs();
   refreshWellContextBadge();
   try {
+    const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    applyTheme(savedTheme || 'dark');
+  } catch (e) { applyTheme('dark'); }
+  try {
     const savedLayout = localStorage.getItem('rigmind_layout_mode');
     applyLayoutMode(savedLayout || 'horizontal');
   } catch (e) { applyLayoutMode('horizontal'); }
@@ -3196,6 +3233,11 @@ if (_blankPopInput) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    const help = $('helpModal');
+    if (help && help.style.display !== 'none') {
+      closeModal('helpModal');
+      return;
+    }
     const pop = $('blankQuickPopover');
     if (pop && pop.style.display !== 'none') {
       e.preventDefault();
@@ -3249,6 +3291,9 @@ window.switchTab = switchTab;
 window.createNewTab = createNewTab;
 window.closeTab = closeTab;
 window.cycleLayoutMode = cycleLayoutMode;
+window.toggleTheme = toggleTheme;
+window.openHelpModal = openHelpModal;
+window.switchHelpTab = switchHelpTab;
 window.toggleBoxCollapse = toggleBoxCollapse;
 window.focusHorizontalPair = focusHorizontalPair;
 window.hideBlankPopover = hideBlankPopover;
