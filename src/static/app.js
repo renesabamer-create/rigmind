@@ -122,7 +122,24 @@ function toggleDropdown(menuId, e) {
   const elMenu = $(menuId);
   const wasOpen = elMenu && elMenu.classList.contains('open');
   closeDropdowns();
-  if (elMenu && !wasOpen) elMenu.classList.add('open');
+  if (elMenu && !wasOpen) {
+    elMenu.style.left = '0';
+    elMenu.style.right = 'auto';
+    elMenu.classList.add('open');
+    const menuRect = elMenu.getBoundingClientRect();
+    const card = elMenu.closest('.card');
+    const boundRect = card ? card.getBoundingClientRect() : { left: 0, right: window.innerWidth };
+    const maxRight = Math.min(boundRect.right, window.innerWidth) - 6;
+    if (menuRect.right > maxRight) {
+      elMenu.style.left = 'auto';
+      elMenu.style.right = '0';
+      const flippedRect = elMenu.getBoundingClientRect();
+      if (flippedRect.left < boundRect.left + 6) {
+        elMenu.style.left = '0';
+        elMenu.style.right = 'auto';
+      }
+    }
+  }
 }
 
 function toggleTipsDrawer() {

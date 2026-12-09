@@ -1179,7 +1179,8 @@
         .menu-wrap { position: relative; display: inline-block; }
         .dropdown-menu {
             position: absolute;
-            right: 0;
+            left: 0;
+            right: auto;
             top: calc(100% + 4px);
             z-index: 65;
             background: #121820;
