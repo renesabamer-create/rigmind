@@ -50,11 +50,15 @@ function showToast(msg, type) {
   }, 3800);
 }
 
+function svgIco(id) {
+  return '<svg class="ui-ico"><use href="#' + id + '"/></svg>';
+}
+
 const LAYOUT_MODES = [
-  { key: 'horizontal', label: '↔️ Horizontal', cls: 'layout-horizontal' },
-  { key: 'grid', label: '⊞ 2×2', cls: '' },
-  { key: 'review', label: '⚡ Revisión (2+3)', cls: 'layout-review' },
-  { key: 'translate', label: '🇬🇧 Traducción (2+4)', cls: 'layout-translate' },
+  { key: 'horizontal', label: 'Horizontal', ico: 'i-columns', cls: 'layout-horizontal' },
+  { key: 'grid', label: '2×2', ico: 'i-grid', cls: '' },
+  { key: 'review', label: 'Revisión (2+3)', ico: 'i-zap', cls: 'layout-review' },
+  { key: 'translate', label: 'Traducción (2+4)', ico: 'i-globe', cls: 'layout-translate' },
 ];
 let currentLayoutMode = 'horizontal';
 
@@ -67,7 +71,7 @@ function applyLayoutMode(modeKey) {
     document.querySelectorAll('.grid-4box .card.is-collapsed').forEach((c) => c.classList.remove('is-collapsed'));
   }
   const btn = $('btnLayoutMode');
-  if (btn) btn.innerText = found.label;
+  if (btn) btn.innerHTML = svgIco(found.ico) + ' ' + found.label;
   try { localStorage.setItem('rigmind_layout_mode', found.key); } catch (e) {}
 }
 
@@ -118,7 +122,7 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', t);
   const btn = $('btnThemeToggle');
   if (btn) {
-    btn.innerText = t === 'light' ? '🌙' : '☀️';
+    btn.innerHTML = svgIco(t === 'light' ? 'i-moon' : 'i-sun');
     btn.title = t === 'light' ? 'Cambiar a Modo Oscuro' : 'Cambiar a Modo Claro';
   }
   try { localStorage.setItem(THEME_STORAGE_KEY, t); } catch (e) {}
@@ -286,7 +290,7 @@ function renderApiVault() {
       rigBadge.innerText = label + ' conectado';
     }
     container.innerHTML =
-      '<button type="button" class="vault-pill vault-ok" onclick="toggleVaultPopover(event)" title="Clave guardada en este equipo y servidor local.">🔒 ' + label + ' ▾</button>' +
+      '<button type="button" class="vault-pill vault-ok" onclick="toggleVaultPopover(event)" title="Clave guardada en este equipo y servidor local.">' + svgIco('i-lock') + ' ' + label + ' ▾</button>' +
       '<div id="apiVaultPopover" class="vault-popover" onclick="event.stopPropagation()">' +
       '<span style="font-size:.72rem;color:#34D399;font-weight:600;">' + label + ' (******)</span>' +
       '<button type="button" class="btn-vault-action" onclick="testApiKeyClient()" title="Probar conexión">🧪 Probar</button>' +
@@ -298,7 +302,7 @@ function renderApiVault() {
       rigBadge.innerText = 'Reglas locales (sin IA)';
     }
     container.innerHTML =
-      '<button type="button" class="vault-pill vault-warn" onclick="toggleVaultPopover(event)" title="Configure su clave de IA para auditar y traducir">🔑 Conectar IA ▾</button>' +
+      '<button type="button" class="vault-pill vault-warn" onclick="toggleVaultPopover(event)" title="Configure su clave de IA para auditar y traducir">' + svgIco('i-key') + ' Conectar IA ▾</button>' +
       '<div id="apiVaultPopover" class="vault-popover" onclick="event.stopPropagation()">' +
       '<select id="providerSelect" class="meta-input" style="padding:2px 4px;font-size:.75rem;background:#080B0F;border:1px solid #232E3E;color:var(--text-main);border-radius:3px;">' +
       '<option value="auto">🤖 Auto-Detectar</option>' +
@@ -1191,7 +1195,7 @@ async function retranslateActiveParagraph() {
   } catch (err) {
     showToast('Error al re-traducir párrafo: ' + err.message);
   } finally {
-    if (btn) { btn.disabled = false; btn.innerText = '🎯 Re-traducir párrafo'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = svgIco('i-target') + ' Re-traducir párrafo'; }
   }
 }
 

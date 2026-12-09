@@ -1582,6 +1582,31 @@
         body {
             transition: background-color 0.2s ease, color 0.2s ease;
         }
+        .ui-ico {
+            width: 14px;
+            height: 14px;
+            stroke: currentColor;
+            fill: none;
+            stroke-width: 1.85;
+            stroke-linecap: round;
+            stroke-linejoin: round;
+            flex-shrink: 0;
+            vertical-align: -2px;
+        }
+        .btn-compact .ui-ico {
+            width: 13px;
+            height: 13px;
+        }
+        .card-title .ui-ico {
+            width: 15px;
+            height: 15px;
+            color: var(--cyan);
+        }
+        .card-title .btn-collapse-box .ui-ico {
+            width: 13px;
+            height: 13px;
+            color: inherit;
+        }
         header.top-sticky-header {
             border-radius: 0 0 10px 10px;
             background: var(--panel-bg);

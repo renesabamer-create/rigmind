@@ -421,9 +421,38 @@ async def index():
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=23">
+    <link rel="stylesheet" href="/static/app.css?v=24">
 </head>
 <body>
+    <svg class="svg-sprite" style="display:none;" aria-hidden="true">
+        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+        <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></symbol>
+        <symbol id="i-columns" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></symbol>
+        <symbol id="i-grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+        <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></symbol>
+        <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></symbol>
+        <symbol id="i-skip" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+        <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+        <symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+        <symbol id="i-file" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></symbol>
+        <symbol id="i-edit" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+        <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+        <symbol id="i-layers" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+        <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+        <symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+        <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+        <symbol id="i-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+        <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+        <symbol id="i-chevron-l" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+    </svg>
 
     <!-- TOP TELEMETRY BAR (STICKY ULTRA-COMPACT) -->
     <header class="top-sticky-header">
@@ -437,8 +466,8 @@ async def index():
                 <label class="hdr-lbl">Pozo:</label>
                 <input type="text" id="wellNameInput" list="wellSuggestions" class="meta-input" value="Aislado" style="width:84px" onchange="refreshWellContextBadge()" title="Escriba el pozo o deje 'Aislado' para fragmentos independientes">
                 <datalist id="wellSuggestions"><option value="Aislado"></option></datalist>
-                <button class="btn btn-ghost btn-compact" id="btnWellContext" onclick="openWellContextModal()" title="Ver perfil y estado heredado del pozo">🧭</button>
-                <button class="btn btn-ghost btn-compact" id="btnNextShift" onclick="startNextShift()" title="Iniciar siguiente turno del pozo conservando el estado vivo">⏭️</button>
+                <button class="btn btn-ghost btn-compact" id="btnWellContext" onclick="openWellContextModal()" title="Ver perfil y estado heredado del pozo"><svg class="ui-ico"><use href="#i-compass"/></svg></button>
+                <button class="btn btn-ghost btn-compact" id="btnNextShift" onclick="startNextShift()" title="Iniciar siguiente turno del pozo conservando el estado vivo"><svg class="ui-ico"><use href="#i-skip"/></svg></button>
 
                 <span class="hdr-sep lapso-group">|</span>
                 <label class="hdr-lbl lapso-group">Lapso:</label>
@@ -451,16 +480,16 @@ async def index():
                 <select id="historySelect" class="meta-input" style="max-width:165px" onchange="loadSelectedReport()" title="Historial de reportes guardados">
                     <option value="">— historial —</option>
                 </select>
-                <button class="btn btn-ghost btn-compact" id="btnDeleteReport" onclick="deleteSelectedReport()" style="display:none; color:#F87171;" title="Eliminar reporte seleccionado del historial">🗑️</button>
-                <button class="btn btn-ghost btn-compact" id="btnLoadSample" onclick="loadSampleData()" title="Cargar reporte de ejemplo Yopo-1">📂</button>
+                <button class="btn btn-ghost btn-compact" id="btnDeleteReport" onclick="deleteSelectedReport()" style="display:none; color:#F87171;" title="Eliminar reporte seleccionado del historial"><svg class="ui-ico"><use href="#i-trash"/></svg></button>
+                <button class="btn btn-ghost btn-compact" id="btnLoadSample" onclick="loadSampleData()" title="Cargar reporte de ejemplo Yopo-1"><svg class="ui-ico"><use href="#i-folder"/></svg></button>
             </div>
 
             <div class="header-right">
-                <button class="btn btn-ghost btn-compact" id="btnThemeToggle" onclick="toggleTheme()" title="Cambiar entre Modo Oscuro y Modo Claro">☀️</button>
-                <button class="btn btn-ghost btn-compact" id="btnHelpModal" onclick="openHelpModal()" title="Guía rápida de uso y atajos de teclado">❓ Ayuda</button>
-                <button class="btn btn-ghost btn-compact" id="btnLayoutMode" onclick="cycleLayoutMode()" title="Cambiar distribución: Horizontal (Carril) | 2×2 Clásica | Enfoque Revisión (2+3) | Enfoque Traducción (2+4)">↔️ Horizontal</button>
-                <div class="completeness-pill" id="completenessPill" title="Pegue el reporte y presione '⚡ 1. Auditar' para ver completitud">
-                    <span>📊</span>
+                <button class="btn btn-ghost btn-compact" id="btnThemeToggle" onclick="toggleTheme()" title="Cambiar entre Modo Oscuro y Modo Claro"><svg class="ui-ico"><use href="#i-sun"/></svg></button>
+                <button class="btn btn-ghost btn-compact" id="btnHelpModal" onclick="openHelpModal()" title="Guía rápida de uso y atajos de teclado"><svg class="ui-ico"><use href="#i-help"/></svg> Ayuda</button>
+                <button class="btn btn-ghost btn-compact" id="btnLayoutMode" onclick="cycleLayoutMode()" title="Cambiar distribución: Horizontal (Carril) | 2×2 Clásica | Enfoque Revisión (2+3) | Enfoque Traducción (2+4)"><svg class="ui-ico"><use href="#i-columns"/></svg> Horizontal</button>
+                <div class="completeness-pill" id="completenessPill" title="Pegue el reporte y presione 'Auditar' para ver completitud">
+                    <svg class="ui-ico"><use href="#i-chart"/></svg>
                     <span id="tierLabel" style="color:var(--text-muted)">Sin analizar</span>
                 </div>
                 <div id="apiVaultContainer" class="vault-wrapper"></div>
@@ -484,10 +513,10 @@ async def index():
     </nav>
     <div class="h-rail-bar" id="hRailBar" aria-label="Navegación horizontal de cajas">
         <div class="h-rail-pairs">
-            <button type="button" class="btn btn-ghost btn-compact h-pair-btn active" data-pair="1-2" onclick="focusHorizontalPair('1-2')" title="Ver Caja 1 y Caja 2 lado a lado">📝 1 ↔ 2 Auditar</button>
-            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="2-3" onclick="focusHorizontalPair('2-3')" title="Ver Caja 2 y Caja 3 lado a lado">✏️ 2 ↔ 3 Completar</button>
-            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="2-4" onclick="focusHorizontalPair('2-4')" title="Colapsar Caja 3 y comparar Caja 2 ↔ Caja 4 lado a lado">🚀 2 ↔ 4 Traducir</button>
-            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="all" onclick="focusHorizontalPair('all')" title="Expandir las 4 cajas en carril horizontal">↔️ Ver las 4</button>
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn active" data-pair="1-2" onclick="focusHorizontalPair('1-2')" title="Ver Caja 1 y Caja 2 lado a lado"><svg class="ui-ico"><use href="#i-file"/></svg> 1 ↔ 2 Auditar</button>
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="2-3" onclick="focusHorizontalPair('2-3')" title="Ver Caja 2 y Caja 3 lado a lado"><svg class="ui-ico"><use href="#i-edit"/></svg> 2 ↔ 3 Completar</button>
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="2-4" onclick="focusHorizontalPair('2-4')" title="Colapsar Caja 3 y comparar Caja 2 ↔ Caja 4 lado a lado"><svg class="ui-ico"><use href="#i-send"/></svg> 2 ↔ 4 Traducir</button>
+            <button type="button" class="btn btn-ghost btn-compact h-pair-btn" data-pair="all" onclick="focusHorizontalPair('all')" title="Expandir las 4 cajas en carril horizontal"><svg class="ui-ico"><use href="#i-columns"/></svg> Ver las 4</button>
         </div>
         <span class="h-rail-hint">Carril horizontal · Use ◀ en cada caja para colapsar o expandir</span>
     </div>
@@ -496,15 +525,15 @@ async def index():
         <!-- CAJA 1: ENTRADA CRUDA (ESPAÑOL) -->
         <div class="card" id="box1Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box1Card', event)">
             <div class="card-header">
-                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box1Card', event)" title="Colapsar / expandir Caja 1">◀</button><span>📝</span> CAJA 1: Entrada Cruda (Español)</div>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box1Card', event)" title="Colapsar / expandir Caja 1"><svg class="ui-ico"><use href="#i-chevron-l"/></svg></button><svg class="ui-ico"><use href="#i-file"/></svg> CAJA 1: Entrada Cruda (Español)</div>
                 <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                     <select id="auditModeSelect" class="meta-input" style="padding:3px 6px; font-size:0.72rem;" title="Auto detecta si hay horas; Nota libre analiza fragmentos sin horas">
                         <option value="auto">🤖 Auto (Horas / Nota)</option>
                         <option value="fragment">📝 Nota libre (sin horas)</option>
                         <option value="timed">🕒 Turno con horas</option>
                     </select>
-                    <button class="btn btn-ghost" id="btnAuditParagraph" onclick="auditActiveParagraph()" title="Auditar solo el párrafo/bloque donde está el cursor y actualizarlo en Caja 2 sin sobrescribir los demás">🎯 Auditar párrafo</button>
-                    <button class="btn" id="btnAuditStage1" onclick="runStage1Audit()" title="Auditar todo el texto (Ctrl+Enter)">⚡ 1. Auditar Reporte</button>
+                    <button class="btn btn-ghost" id="btnAuditParagraph" onclick="auditActiveParagraph()" title="Auditar solo el párrafo/bloque donde está el cursor y actualizarlo en Caja 2 sin sobrescribir los demás"><svg class="ui-ico"><use href="#i-target"/></svg> Auditar párrafo</button>
+                    <button class="btn" id="btnAuditStage1" onclick="runStage1Audit()" title="Auditar todo el texto (Ctrl+Enter)"><svg class="ui-ico"><use href="#i-zap"/></svg> 1. Auditar Reporte</button>
                 </div>
             </div>
             <div class="card-body">
@@ -522,13 +551,13 @@ async def index():
         <!-- CAJA 2: REPORTE SANEADO & EDITOR INTERACTIVO (ESPAÑOL) -->
         <div class="card" id="box2Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box2Card', event)">
             <div class="card-header">
-                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box2Card', event)" title="Colapsar / expandir Caja 2">◀</button><span>✏️</span> CAJA 2: Reporte Saneado & Auditoría (Español)</div>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box2Card', event)" title="Colapsar / expandir Caja 2"><svg class="ui-ico"><use href="#i-chevron-l"/></svg></button><svg class="ui-ico"><use href="#i-edit"/></svg> CAJA 2: Reporte Saneado & Auditoría (Español)</div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                    <button class="btn btn-ghost" id="btnNextPlaceholder" onclick="focusNextPlaceholder()" style="color:var(--amber); border-color:rgba(245, 158, 11, 0.4);" title="Saltar y seleccionar el siguiente campo pendiente [___] (o presione Tab dentro del editor)">🎯 Llenar [___]</button>
-                    <button class="btn btn-ghost" id="btnToggleBlocks" onclick="toggleBlocksMode()" title="Alternar entre texto completo y edición por bloques horarios">🧱 Por bloques</button>
-                    <button class="btn btn-ghost" id="btnReauditBox2" onclick="reauditBox2()" title="Re-evaluar el texto ya editado en la Caja 2 (sin usar IA, instantáneo)">🔄 Re-auditar</button>
-                    <button class="btn btn-ghost" id="btnToggleDiff" onclick="toggleDiffMode()" title="Alternar entre modo editor interactivo y vista comparativa diff">🔍 Ver Diff</button>
-                    <button class="btn btn-emerald" id="btnTranslateStage2" onclick="runStage2Translate()" style="font-weight:700;" title="Traducir a inglés de operaciones usando la IA seleccionada">🚀 2. Traducir a Inglés IADC</button>
+                    <button class="btn btn-ghost" id="btnNextPlaceholder" onclick="focusNextPlaceholder()" style="color:var(--amber); border-color:rgba(245, 158, 11, 0.4);" title="Saltar y seleccionar el siguiente campo pendiente [___] (o presione Tab dentro del editor)"><svg class="ui-ico"><use href="#i-target"/></svg> Llenar [___]</button>
+                    <button class="btn btn-ghost" id="btnToggleBlocks" onclick="toggleBlocksMode()" title="Alternar entre texto completo y edición por bloques horarios"><svg class="ui-ico"><use href="#i-layers"/></svg> Por bloques</button>
+                    <button class="btn btn-ghost" id="btnReauditBox2" onclick="reauditBox2()" title="Re-evaluar el texto ya editado en la Caja 2 (sin usar IA, instantáneo)"><svg class="ui-ico"><use href="#i-refresh"/></svg> Re-auditar</button>
+                    <button class="btn btn-ghost" id="btnToggleDiff" onclick="toggleDiffMode()" title="Alternar entre modo editor interactivo y vista comparativa diff"><svg class="ui-ico"><use href="#i-search"/></svg> Ver Diff</button>
+                    <button class="btn btn-emerald" id="btnTranslateStage2" onclick="runStage2Translate()" style="font-weight:700;" title="Traducir a inglés de operaciones usando la IA seleccionada"><svg class="ui-ico"><use href="#i-send"/></svg> 2. Traducir a Inglés IADC</button>
                 </div>
             </div>
             <div class="card-body">
@@ -556,7 +585,7 @@ async def index():
         <!-- CAJA 3: AUDITORÍA TÉCNICA -->
         <div class="card" id="box3Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box3Card', event)">
             <div class="card-header">
-                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box3Card', event)" title="Colapsar / expandir Caja 3">◀</button><span>🔎</span> CAJA 3: Lista de chequeo y hallazgos</div>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box3Card', event)" title="Colapsar / expandir Caja 3"><svg class="ui-ico"><use href="#i-chevron-l"/></svg></button><svg class="ui-ico"><use href="#i-search"/></svg> CAJA 3: Lista de chequeo y hallazgos</div>
                 <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                     <select id="disciplineSelect" class="meta-input" style="padding:2px 6px; font-size:0.71rem; max-width:210px;" onchange="onDisciplineChange()" title="Disciplina detectada automáticamente (puede cambiarla si el texto es ambiguo)">
                         <option value="">🧭 Disciplina: Auto</option>
@@ -586,19 +615,19 @@ async def index():
         <!-- CAJA 4: TRADUCCIÓN EN INGLÉS -->
         <div class="card" id="box4Card" onclick="if(this.classList.contains('is-collapsed')) toggleBoxCollapse('box4Card', event)">
             <div class="card-header">
-                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box4Card', event)" title="Colapsar / expandir Caja 4">◀</button><span>🇬🇧</span> CAJA 4: Traducción a inglés</div>
+                <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box4Card', event)" title="Colapsar / expandir Caja 4"><svg class="ui-ico"><use href="#i-chevron-l"/></svg></button><svg class="ui-ico"><use href="#i-globe"/></svg> CAJA 4: Traducción a inglés</div>
                 <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
                     <select id="translationStyleSelect" class="meta-input" style="padding:3px 6px; font-size:0.71rem;" title="Estilo de salida en inglés técnico">
                         <option value="iadc">⚡ IADC</option>
                         <option value="narrative">📄 Narrativo</option>
                     </select>
-                    <button class="btn btn-ghost" id="btnRetranslateParagraph" onclick="retranslateActiveParagraph()" title="Re-traducir solo el párrafo activo sin regenerar todo el reporte">🎯 Re-traducir párrafo</button>
-                    <button class="btn btn-ghost" id="btnToggleAligned" onclick="toggleAlignedView()" title="Ver tabla comparativa hora a hora (Español ↔ Inglés)">🔀 Alineada</button>
-                    <button class="btn btn-emerald" id="btnUpdateReport" onclick="updateCurrentReport()" style="display:none;" title="Actualizar el reporte cargado en el historial (Ctrl+S)">💾 Actualizar</button>
-                    <button class="btn btn-ghost" id="btnSaveReport" onclick="saveReport()" title="Guardar como nuevo reporte en el historial local (Ctrl+S)">💾 Guardar</button>
-                    <button class="btn btn-ghost" onclick="copyEnglishTranslation()" title="Copiar texto en inglés">📋 Copiar</button>
+                    <button class="btn btn-ghost" id="btnRetranslateParagraph" onclick="retranslateActiveParagraph()" title="Re-traducir solo el párrafo activo sin regenerar todo el reporte"><svg class="ui-ico"><use href="#i-target"/></svg> Re-traducir párrafo</button>
+                    <button class="btn btn-ghost" id="btnToggleAligned" onclick="toggleAlignedView()" title="Ver tabla comparativa hora a hora (Español ↔ Inglés)"><svg class="ui-ico"><use href="#i-columns"/></svg> Alineada</button>
+                    <button class="btn btn-emerald" id="btnUpdateReport" onclick="updateCurrentReport()" style="display:none;" title="Actualizar el reporte cargado en el historial (Ctrl+S)"><svg class="ui-ico"><use href="#i-save"/></svg> Actualizar</button>
+                    <button class="btn btn-ghost" id="btnSaveReport" onclick="saveReport()" title="Guardar como nuevo reporte en el historial local (Ctrl+S)"><svg class="ui-ico"><use href="#i-save"/></svg> Guardar</button>
+                    <button class="btn btn-ghost" onclick="copyEnglishTranslation()" title="Copiar texto en inglés"><svg class="ui-ico"><use href="#i-copy"/></svg> Copiar</button>
                     <div class="menu-wrap">
-                        <button type="button" class="btn btn-ghost" onclick="toggleDropdown('exportMenu', event)" title="Exportar Word, Excel o DOR Bilingüe">⬇ Exportar ▾</button>
+                        <button type="button" class="btn btn-ghost" onclick="toggleDropdown('exportMenu', event)" title="Exportar Word, Excel o DOR Bilingüe"><svg class="ui-ico"><use href="#i-download"/></svg> Exportar ▾</button>
                         <div id="exportMenu" class="dropdown-menu" onclick="event.stopPropagation()">
                             <button type="button" onclick="exportReport('docx'); closeDropdowns();">⬇ Word (.docx)</button>
                             <button type="button" onclick="exportReport('xlsx'); closeDropdowns();">⬇ Excel (.xlsx)</button>
@@ -606,7 +635,7 @@ async def index():
                         </div>
                     </div>
                     <div class="menu-wrap">
-                        <button type="button" class="btn btn-ghost" onclick="toggleDropdown('memoryMenu', event)" title="Guardar ejemplo o consultar Memoria Dorada">⭐ Memoria ▾</button>
+                        <button type="button" class="btn btn-ghost" onclick="toggleDropdown('memoryMenu', event)" title="Guardar ejemplo o consultar Memoria Dorada"><svg class="ui-ico"><use href="#i-star"/></svg> Memoria ▾</button>
                         <div id="memoryMenu" class="dropdown-menu" onclick="event.stopPropagation()">
                             <button type="button" onclick="saveToGoldenMemory(); closeDropdowns();">⭐ Guardar ejemplo</button>
                             <button type="button" onclick="openMemoryModal(); closeDropdowns();">📚 Ver Memoria Dorada</button>
@@ -739,7 +768,7 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=23"></script>
+    <script src="/static/app.js?v=24"></script>
 </body>
 </html>"""
     return HTMLResponse(
