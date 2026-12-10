@@ -6,7 +6,7 @@ from collections import Counter
 from typing import Dict, Any, Tuple, List, Optional
 
 from src.engine.disciplines import get_discipline_profile
-from src.engine.llm_network import execute_llm_request, detect_provider
+from src.engine.llm_network import execute_llm_request, execute_groq_chat, detect_provider
 from src.engine.learning_memory import select_relevant_examples
 from src.engine.text_rules import (
     ACRONYMS,
@@ -711,14 +711,8 @@ def call_openai_translation(text: str, api_key: str, well_name: str = "Well", mo
 def call_groq_translation(text: str, api_key: str, well_name: str = "Well", model: str = "llama-3.3-70b-versatile",
                           discipline: Optional[str] = None, style: str = "iadc") -> str:
     """
-    Translates using Groq (Llama 3.3 70B).
-    Blazing fast (~500 tokens/sec), open-weights intelligence, highly resilient.
+    Translates using Groq with automatic model fallback if the default model is not enabled on the key.
     """
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key.strip()}"
-    }
     payload = {
         "model": model,
         "messages": [
@@ -728,7 +722,7 @@ def call_groq_translation(text: str, api_key: str, well_name: str = "Well", mode
         "temperature": 0.05,
         "max_tokens": 8192
     }
-    result = execute_llm_request(url, payload, headers, timeout=40)
+    result, _ = execute_groq_chat(api_key, payload, timeout=40)
     choices = result.get("choices", [])
     if choices:
         return choices[0].get("message", {}).get("content", "").strip()

@@ -86,6 +86,68 @@ def execute_llm_request(url: str, payload: dict, headers: dict, timeout: int = 4
     except Exception as e:
         raise RuntimeError(f"Error inesperado de comunicación: {str(e)}")
 
+_GROQ_MODEL_CACHE: Dict[str, str] = {}
+
+_GROQ_PREFERRED_MODELS = (
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-120b",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "qwen/qwen3-32b",
+    "llama-3.1-8b-instant",
+    "gemma2-9b-it",
+)
+
+
+def _fetch_groq_chat_models(api_key: str) -> list:
+    req = urllib.request.Request(
+        "https://api.groq.com/openai/v1/models",
+        headers={
+            "Authorization": f"Bearer {api_key.strip()}",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) RigMind/2.0",
+        },
+    )
+    with urllib.request.urlopen(req, context=get_ssl_context(), timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    raw_ids = [m.get("id", "") for m in data.get("data", []) if m.get("id")]
+    chat_ids = [
+        mid for mid in raw_ids
+        if not any(bad in mid.lower() for bad in ("whisper", "tts", "guard", "safeguard", "distil"))
+    ]
+    ordered = [m for m in _GROQ_PREFERRED_MODELS if m in chat_ids]
+    for m in chat_ids:
+        if m not in ordered:
+            ordered.append(m)
+    return ordered
+
+
+def execute_groq_chat(api_key: str, payload: dict, timeout: int = 40) -> Tuple[dict, str]:
+    """Executes a Groq chat completion with automatic fallback to accessible models on HTTP 404."""
+    k = api_key.strip()
+    cache_key = k[:12]
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    headers = {"Authorization": f"Bearer {k}"}
+    first_model = _GROQ_MODEL_CACHE.get(cache_key) or payload.get("model") or "llama-3.3-70b-versatile"
+    try:
+        p = dict(payload, model=first_model)
+        return execute_llm_request(url, p, headers, timeout=timeout), first_model
+    except RuntimeError as first_err:
+        msg = str(first_err).lower()
+        if "404" not in msg and "does not exist" not in msg and "model" not in msg:
+            raise
+        candidates = [m for m in _fetch_groq_chat_models(k) if m != first_model]
+        last_err: Exception = first_err
+        for cand in candidates[:4]:
+            try:
+                p = dict(payload, model=cand)
+                res = execute_llm_request(url, p, headers, timeout=timeout)
+                _GROQ_MODEL_CACHE[cache_key] = cand
+                return res, cand
+            except RuntimeError as e:
+                last_err = e
+                continue
+        raise last_err
+
+
 def test_ai_provider_connection(api_key: str, provider: str = "auto") -> Dict[str, Any]:
     """
     Probes an LLM provider with a fast 1-token request to verify connectivity and credentials.
@@ -120,15 +182,13 @@ def test_ai_provider_connection(api_key: str, provider: str = "auto") -> Dict[st
             return {"success": True, "provider": "openai", "model": "gpt-4o-mini", "message": "Conexión exitosa con OpenAI (GPT-4o-mini)"}
 
         elif prov == "groq":
-            url = "https://api.groq.com/openai/v1/chat/completions"
-            headers = {"Authorization": f"Bearer {k}"}
             payload = {
                 "model": "llama-3.3-70b-versatile",
                 "messages": [{"role": "user", "content": "ping"}],
                 "max_tokens": 1
             }
-            res = execute_llm_request(url, payload, headers, timeout=12)
-            return {"success": True, "provider": "groq", "model": "llama-3.3-70b-versatile", "message": "Conexión exitosa con Groq (Llama 3.3)"}
+            res, used_model = execute_groq_chat(k, payload, timeout=12)
+            return {"success": True, "provider": "groq", "model": used_model, "message": f"Conexión exitosa con Groq ({used_model})"}
 
         elif prov == "anthropic":
             url = "https://api.anthropic.com/v1/messages"
