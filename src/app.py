@@ -421,7 +421,7 @@ async def index():
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=27">
+    <link rel="stylesheet" href="/static/app.css?v=28">
 </head>
 <body>
     <svg class="svg-sprite" style="display:none;" aria-hidden="true">
@@ -452,6 +452,11 @@ async def index():
         <symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
         <symbol id="i-chevron-l" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+        <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></symbol>
+        <symbol id="i-volume" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+        <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
     </svg>
 
     <!-- TOP TELEMETRY BAR (STICKY ULTRA-COMPACT) -->
@@ -540,6 +545,7 @@ async def index():
                         <option value="fragment">📝 Nota libre (sin horas)</option>
                         <option value="timed">🕒 Turno con horas</option>
                     </select>
+                    <button class="btn btn-ghost" id="btnDictateRaw" onclick="toggleDictation()" title="Dictar por voz con micrófono (normaliza unidades y horas)"><svg class="ui-ico"><use href="#i-mic"/></svg> Dictar</button>
                     <button class="btn btn-ghost" id="btnAuditParagraph" onclick="auditActiveParagraph()" title="Auditar solo el párrafo/bloque donde está el cursor y actualizarlo en Caja 2 sin sobrescribir los demás"><svg class="ui-ico"><use href="#i-target"/></svg> Auditar párrafo</button>
                     <button class="btn" id="btnAuditStage1" onclick="runStage1Audit()" title="Auditar todo el texto (Ctrl+Enter)"><svg class="ui-ico"><use href="#i-zap"/></svg> 1. Auditar Reporte</button>
                 </div>
@@ -561,6 +567,7 @@ async def index():
             <div class="card-header">
                 <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box2Card', event)" title="Colapsar / expandir Caja 2"><svg class="ui-ico"><use href="#i-chevron-l"/></svg></button><svg class="ui-ico"><use href="#i-edit"/></svg> CAJA 2: Reporte Saneado & Auditoría (Español)</div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="btn btn-ghost" id="btnSpeakBox2" onclick="speakFromEditor('box2')" title="Leer en voz alta en español interpretando siglas petroleras"><svg class="ui-ico"><use href="#i-volume"/></svg> Leer</button>
                     <button class="btn btn-ghost" id="btnNextPlaceholder" onclick="focusNextPlaceholder()" style="color:var(--amber); border-color:rgba(245, 158, 11, 0.4);" title="Saltar y seleccionar el siguiente campo pendiente [___] (o presione Tab dentro del editor)"><svg class="ui-ico"><use href="#i-target"/></svg> Llenar [___]</button>
                     <button class="btn btn-ghost" id="btnToggleBlocks" onclick="toggleBlocksMode()" title="Alternar entre texto completo y edición por bloques horarios"><svg class="ui-ico"><use href="#i-layers"/></svg> Por bloques</button>
                     <button class="btn btn-ghost" id="btnReauditBox2" onclick="reauditBox2()" title="Re-evaluar el texto ya editado en la Caja 2 (sin usar IA, instantáneo)"><svg class="ui-ico"><use href="#i-refresh"/></svg> Re-auditar</button>
@@ -629,6 +636,7 @@ async def index():
                         <option value="iadc">⚡ IADC</option>
                         <option value="narrative">📄 Narrativo</option>
                     </select>
+                    <button class="btn btn-ghost" id="btnSpeakBox4" onclick="speakFromEditor('box4')" title="Read aloud in English interpreting oilfield acronyms"><svg class="ui-ico"><use href="#i-volume"/></svg> Read</button>
                     <button class="btn btn-ghost" id="btnRetranslateParagraph" onclick="retranslateActiveParagraph()" title="Re-traducir solo el párrafo activo sin regenerar todo el reporte"><svg class="ui-ico"><use href="#i-target"/></svg> Re-traducir párrafo</button>
                     <button class="btn btn-ghost" id="btnToggleAligned" onclick="toggleAlignedView()" title="Ver tabla comparativa hora a hora (Español ↔ Inglés)"><svg class="ui-ico"><use href="#i-columns"/></svg> Alineada</button>
                     <button class="btn btn-emerald" id="btnUpdateReport" onclick="updateCurrentReport()" style="display:none;" title="Actualizar el reporte cargado en el historial (Ctrl+S)"><svg class="ui-ico"><use href="#i-save"/></svg> Actualizar</button>
@@ -781,9 +789,20 @@ async def index():
         </div>
     </div>
 
+    <!-- MINI REPRODUCTOR DE VOZ SINCRONIZADO -->
+    <div id="speechPlayerBar" class="speech-player-bar" style="display:none;" role="region" aria-label="Reproductor de lectura en voz alta">
+        <span id="speechStatusText" class="speech-status-text"><svg class="ui-ico"><use href="#i-volume"/></svg> Leyendo...</span>
+        <div class="speech-controls">
+            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechAcronymMode" onclick="toggleSpeechAcronymMode()" title="Alternar entre interpretar significado de siglas o deletrearlas">Siglas: Interpretar</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechRate" onclick="cycleSpeechRate()" title="Cambiar velocidad de lectura">1.0×</button>
+            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechPause" onclick="toggleSpeechPause()" title="Pausar o reanudar"><svg class="ui-ico"><use href="#i-pause"/></svg></button>
+            <button type="button" class="btn btn-ghost btn-compact" style="color:#F87171;" onclick="stopSpeech()" title="Detener lectura (Esc)"><svg class="ui-ico"><use href="#i-square"/></svg></button>
+        </div>
+    </div>
+
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=26"></script>
+    <script src="/static/app.js?v=28"></script>
 </body>
 </html>"""
     return HTMLResponse(

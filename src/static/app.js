@@ -3279,6 +3279,12 @@ document.addEventListener('keydown', (e) => {
       hideBlankPopover(true);
       return;
     }
+    const spBar = $('speechPlayerBar');
+    if (spBar && spBar.style.display !== 'none') {
+      e.preventDefault();
+      stopSpeech();
+      return;
+    }
   }
   if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
     e.preventDefault();
@@ -3341,3 +3347,398 @@ window.toggleDropdown = toggleDropdown;
 window.closeDropdowns = closeDropdowns;
 window.toggleTipsDrawer = toggleTipsDrawer;
 window.confirmSaveGoldenMemory = confirmSaveGoldenMemory;
+window.toggleDictation = toggleDictation;
+window.speakFromEditor = speakFromEditor;
+window.stopSpeech = stopSpeech;
+window.toggleSpeechPause = toggleSpeechPause;
+window.cycleSpeechRate = cycleSpeechRate;
+window.toggleSpeechAcronymMode = toggleSpeechAcronymMode;
+
+/* ------------------------------------------------------------------ */
+/* Dictado por voz (Voz -> Texto) y Lectura inteligente (Texto -> Voz)*/
+/* ------------------------------------------------------------------ */
+let _speechRec = null;
+let _isDictating = false;
+
+function normalizeSpokenOilfieldSpanish(raw) {
+  let t = (raw || '').trim();
+  if (!t) return '';
+  t = t.replace(/\b(nueva l[ií]nea|punto aparte|salto de l[ií]nea)\b/gi, '\n');
+  t = t.replace(/\b(coma)\b/gi, ',');
+  t = t.replace(/\b(punto y seguido|punto)\b/gi, '.');
+  t = t.replace(/\b(pe ese i|p s i|psi)\b/gi, 'psi');
+  t = t.replace(/\b(kilo\s*libras?|kilolibras?|ca ele be|klb)\b/gi, 'klb');
+  t = t.replace(/\b(barriles por minuto|bbl por minuto)\b/gi, 'bbl/min');
+  t = t.replace(/\bbarriles\b/gi, 'bbl');
+  t = t.replace(/\blibras por gal[oó]n\b/gi, 'ppg');
+  t = t.replace(/(\d+(?:[.,]\d+)?)\s*pies\b/gi, '$1 ft');
+  t = t.replace(/(\d+(?:[.,]\d+)?)\s*pulgadas\b/gi, '$1"');
+  t = t.replace(/\bde\s+(\d{1,2})[:h](\d{2})\s+a\s+(\d{1,2})[:h](\d{2})\b/gi, (_, h1, m1, h2, m2) =>
+    h1.padStart(2, '0') + ':' + m1 + ' - ' + h2.padStart(2, '0') + ':' + m2 + ' hr:'
+  );
+  return t;
+}
+
+function _insertAtCaret(textareaEl, insertText) {
+  if (!textareaEl || !insertText) return;
+  const val = textareaEl.value || '';
+  const start = textareaEl.selectionStart != null ? textareaEl.selectionStart : val.length;
+  const end = textareaEl.selectionEnd != null ? textareaEl.selectionEnd : val.length;
+  const before = val.slice(0, start);
+  const after = val.slice(end);
+  const needLeadSpace = before && !/[\s\n(]$/.test(before) && !/^[.,;:\n)]/.test(insertText);
+  const chunk = (needLeadSpace ? ' ' : '') + insertText;
+  textareaEl.value = before + chunk + after;
+  const nextPos = before.length + chunk.length;
+  textareaEl.setSelectionRange(nextPos, nextPos);
+}
+
+function toggleDictation() {
+  const btn = $('btnDictateRaw');
+  const rawEl = $('rawTextInput');
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    showToast('El dictado por voz requiere Chrome, Edge o Safari sobre HTTPS.', 'warning');
+    return;
+  }
+  if (_isDictating && _speechRec) {
+    try { _speechRec.stop(); } catch (e) {}
+    return;
+  }
+  const rec = new SR();
+  rec.lang = 'es-CO';
+  rec.continuous = true;
+  rec.interimResults = false;
+
+  rec.onstart = () => {
+    _isDictating = true;
+    _speechRec = rec;
+    if (btn) {
+      btn.classList.add('btn-dictate-active');
+      btn.innerHTML = svgIco('i-mic') + ' Escuchando...';
+    }
+    showToast('🎙️ Micrófono activo. Dicte su reporte (pulse de nuevo para detener).', 'info');
+  };
+  rec.onresult = (event) => {
+    let finalChunk = '';
+    for (let i = event.resultIndex; i < event.results.length; i++) {
+      if (event.results[i].isFinal) {
+        finalChunk += ' ' + event.results[i][0].transcript;
+      }
+    }
+    const clean = normalizeSpokenOilfieldSpanish(finalChunk);
+    if (clean && rawEl) {
+      _insertAtCaret(rawEl, clean);
+      syncBox1Backdrop();
+      captureActiveTabState();
+    }
+  };
+  rec.onerror = (ev) => {
+    const msg = ev && ev.error === 'not-allowed'
+      ? 'Permiso de micrófono denegado en el navegador.'
+      : 'Error de dictado: ' + ((ev && ev.error) || 'desconocido');
+    showToast(msg, 'warning');
+  };
+  rec.onend = () => {
+    _isDictating = false;
+    _speechRec = null;
+    if (btn) {
+      btn.classList.remove('btn-dictate-active');
+      btn.innerHTML = svgIco('i-mic') + ' Dictar';
+    }
+  };
+  try {
+    rec.start();
+  } catch (e) {
+    showToast('No se pudo iniciar el micrófono: ' + e.message, 'warning');
+  }
+}
+
+const OILFIELD_SPEECH_ES = {
+  POOH: 'sacando sarta del pozo',
+  RIH: 'bajando herramienta al pozo',
+  HMBP: 'tapón puente recuperable',
+  CIBP: 'tapón puente de hierro fundido',
+  PCE: 'equipo de control de presión',
+  BOP: 'preventora de reventones',
+  BHA: 'ensamblaje de fondo',
+  SL: 'slickline',
+  WL: 'wireline',
+  ESP: 'bomba electrosumergible',
+  CT: 'tubería flexible',
+  NPT: 'tiempo no productivo',
+  PJSM: 'charla preoperacional de seguridad',
+  WOB: 'peso sobre la broca',
+  ROP: 'tasa de penetración',
+  TOC: 'tope de cemento',
+  PBTD: 'profundidad total taponada',
+  TD: 'profundidad total',
+  MD: 'profundidad medida',
+  TVD: 'profundidad vertical verdadera',
+  DHSV: 'válvula de seguridad de subsuelo',
+  SSSV: 'válvula de seguridad subsuperficial',
+  SCSSV: 'válvula de seguridad controlada desde superficie',
+  GLV: 'válvula de gas lift',
+  LIB: 'bloque de impresión',
+  'F/N': 'cuello de pesca',
+  ID: 'diámetro interno',
+  OD: 'diámetro externo',
+  MBL: 'carga mínima de ruptura',
+  UBH: 'unidad de bombeo hidráulico',
+  SOW: 'peso bajando',
+  PUW: 'peso subiendo',
+  TCT: 'temperatura de cristalización verdadera',
+  MG: 'registrador de memoria',
+  PT: 'herramienta de extracción',
+  JP: 'unión de seguridad',
+  OK: 'conforme',
+};
+
+const OILFIELD_SPEECH_EN = {
+  POOH: 'pulled out of hole',
+  RIH: 'ran in hole',
+  HMBP: 'retrievable bridge plug',
+  CIBP: 'cast iron bridge plug',
+  PCE: 'pressure control equipment',
+  BOP: 'blowout preventer',
+  BHA: 'bottom hole assembly',
+  SL: 'slickline',
+  WL: 'wireline',
+  ESP: 'electric submersible pump',
+  CT: 'coiled tubing',
+  NPT: 'non-productive time',
+  PJSM: 'pre-job safety meeting',
+  WOB: 'weight on bit',
+  ROP: 'rate of penetration',
+  TOC: 'top of cement',
+  PBTD: 'plugged back total depth',
+  TD: 'total depth',
+  MD: 'measured depth',
+  TVD: 'true vertical depth',
+  DHSV: 'downhole safety valve',
+  SSSV: 'subsurface safety valve',
+  SCSSV: 'surface controlled subsurface safety valve',
+  GLV: 'gas lift valve',
+  LIB: 'lead impression block',
+  'F/N': 'fishing neck',
+  ID: 'inner diameter',
+  OD: 'outer diameter',
+  MBL: 'minimum breaking load',
+  UBH: 'hydraulic pumping unit',
+  SOW: 'slack-off weight',
+  PUW: 'pick-up weight',
+  TCT: 'true crystallization temperature',
+  MG: 'memory gauge',
+  PT: 'pulling tool',
+  OK: 'confirmed okay',
+};
+
+function expandOilfieldForSpeech(text, lang, acronymMode) {
+  const isEn = lang === 'en';
+  let s = (text || '').trim();
+  if (!s) return '';
+
+  // Time ranges: 06:30 - 08:00 hr:
+  s = s.replace(/\b(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})\s*(?:hr|hrs)?\s*:?/gi, (_, t1, t2) =>
+    isEn ? ('From ' + t1 + ' to ' + t2 + ' hours: ') : ('De ' + t1 + ' a ' + t2 + ' horas: ')
+  );
+  // Missing placeholders
+  s = s.replace(/\[completar:\s*([^\]]+)\]/gi, (_, inner) =>
+    isEn ? ('missing data: ' + inner + '. ') : ('falta completar: ' + inner + '. ')
+  );
+  s = s.replace(/\[complete:\s*([^\]]+)\]/gi, (_, inner) =>
+    isEn ? ('missing data: ' + inner + '. ') : ('falta completar: ' + inner + '. ')
+  );
+
+  // Units (always read cleanly)
+  s = s.replace(/\bbbl\/min\b|\bbpm\b/gi, isEn ? 'barrels per minute' : 'barriles por minuto');
+  s = s.replace(/\bbbls?\b/gi, isEn ? 'barrels' : 'barriles');
+  s = s.replace(/\bBPD\b/gi, isEn ? 'barrels per day' : 'barriles por día');
+  s = s.replace(/\bft\b/gi, isEn ? 'feet' : 'pies');
+  s = s.replace(/\bklb\b/gi, isEn ? 'thousand pounds' : 'miles de libras');
+  s = s.replace(/\bppg\b/gi, isEn ? 'pounds per gallon' : 'libras por galón');
+  s = s.replace(/\bgpm\b/gi, isEn ? 'gallons per minute' : 'galones por minuto');
+  s = s.replace(/\brpm\b/gi, isEn ? 'revolutions per minute' : 'revoluciones por minuto');
+  s = s.replace(/\bpsi\b/gi, 'P S I');
+  s = s.replace(/(\d+(?:\.\d+)?)\s*"/g, (_, n) => n + (isEn ? ' inches' : ' pulgadas'));
+  s = s.replace(/\bF\/N\b/g, acronymMode === 'spell' ? 'F N' : (isEn ? 'fishing neck' : 'cuello de pesca'));
+
+  const dict = isEn ? OILFIELD_SPEECH_EN : OILFIELD_SPEECH_ES;
+  const keys = Object.keys(dict).filter((k) => k !== 'F/N');
+  const rx = new RegExp('\\b(' + keys.join('|') + ')\\b', 'g');
+  s = s.replace(rx, (tok) => {
+    if (acronymMode === 'spell') return tok.split('').join(' ');
+    return dict[tok] || tok;
+  });
+  return s;
+}
+
+const _speechState = {
+  active: false,
+  paused: false,
+  lang: 'es',
+  boxKey: 'box2',
+  blocks: [],
+  idx: 0,
+  rate: 1.0,
+  acronymMode: 'interpret', // 'interpret' | 'spell'
+  runToken: 0,
+};
+
+function _pickSpeechVoice(lang) {
+  const voices = (window.speechSynthesis && window.speechSynthesis.getVoices()) || [];
+  const prefix = lang === 'en' ? 'en' : 'es';
+  return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix + '-')) ||
+         voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix)) ||
+         null;
+}
+
+function _updateSpeechBarUi() {
+  const bar = $('speechPlayerBar');
+  if (!bar) return;
+  if (!_speechState.active) {
+    bar.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'flex';
+  const blk = _speechState.blocks[_speechState.idx];
+  const label = (blk && blk.timeKey) ? blk.timeKey : ('Bloque ' + (_speechState.idx + 1) + '/' + _speechState.blocks.length);
+  const st = $('speechStatusText');
+  if (st) {
+    st.innerHTML = svgIco('i-volume') + ' ' + (_speechState.lang === 'en' ? 'EN' : 'ES') + ' · ' + _escapeHtml(label) +
+      (_speechState.paused ? ' (Pausa)' : '');
+  }
+  const btnMode = $('btnSpeechAcronymMode');
+  if (btnMode) btnMode.innerText = 'Siglas: ' + (_speechState.acronymMode === 'interpret' ? 'Interpretar' : 'Deletrear');
+  const btnRate = $('btnSpeechRate');
+  if (btnRate) btnRate.innerText = _speechState.rate + '×';
+  const btnPause = $('btnSpeechPause');
+  if (btnPause) btnPause.innerHTML = svgIco(_speechState.paused ? 'i-play' : 'i-pause');
+}
+
+function _speakCurrentBlock(token) {
+  if (!_speechState.active || token !== _speechState.runToken) return;
+  if (_speechState.idx >= _speechState.blocks.length) {
+    stopSpeech();
+    return;
+  }
+  const blk = _speechState.blocks[_speechState.idx];
+  const spoken = expandOilfieldForSpeech(blk.text, _speechState.lang, _speechState.acronymMode);
+  if (!spoken) {
+    _speechState.idx++;
+    _speakCurrentBlock(token);
+    return;
+  }
+
+  const utt = new SpeechSynthesisUtterance(spoken);
+  utt.lang = _speechState.lang === 'en' ? 'en-US' : 'es-CO';
+  utt.rate = _speechState.rate;
+  const v = _pickSpeechVoice(_speechState.lang);
+  if (v) utt.voice = v;
+
+  utt.onstart = () => {
+    if (token !== _speechState.runToken) return;
+    if (blk.key) {
+      activeSyncKey = blk.key;
+      syncBox1Backdrop();
+      syncBox2Backdrop();
+      syncBox4Backdrop();
+      _scrollEditorToBlock($('rawTextInput'), $('box1Backdrop'), activeSyncKey);
+      _scrollEditorToBlock($('polishedTextInput'), $('box2Backdrop'), activeSyncKey);
+      _scrollEditorToBlock($('englishOutputBox'), $('box4Backdrop'), activeSyncKey);
+    }
+    _updateSpeechBarUi();
+  };
+  utt.onend = () => {
+    if (token !== _speechState.runToken || !_speechState.active) return;
+    _speechState.idx++;
+    _speakCurrentBlock(token);
+  };
+  utt.onerror = () => {
+    if (token !== _speechState.runToken) return;
+    stopSpeech();
+  };
+  _updateSpeechBarUi();
+  window.speechSynthesis.speak(utt);
+}
+
+function speakFromEditor(boxKey) {
+  if (!('speechSynthesis' in window)) {
+    showToast('Tu navegador no soporta lectura en voz alta.', 'warning');
+    return;
+  }
+  const el = boxKey === 'box4' ? $('englishOutputBox') : $('polishedTextInput');
+  const txt = (el && el.value || '').trim();
+  if (!txt) {
+    showToast('No hay texto para leer en esta caja.', 'warning');
+    return;
+  }
+  const parsed = _computeEditorBlocks(el.value || '');
+  const blocks = parsed.blocks.filter((b) => b.text && b.text.trim());
+  if (!blocks.length) return;
+
+  let startIdx = 0;
+  const cursorBlk = _getCursorBlock(el);
+  if (cursorBlk) {
+    const foundIdx = blocks.findIndex((b) => b.key === cursorBlk.key);
+    if (foundIdx !== -1) startIdx = foundIdx;
+  }
+
+  window.speechSynthesis.cancel();
+  _speechState.runToken++;
+  _speechState.active = true;
+  _speechState.paused = false;
+  _speechState.lang = boxKey === 'box4' ? 'en' : 'es';
+  _speechState.boxKey = boxKey;
+  _speechState.blocks = blocks;
+  _speechState.idx = startIdx;
+  _speakCurrentBlock(_speechState.runToken);
+}
+
+function stopSpeech() {
+  _speechState.runToken++;
+  _speechState.active = false;
+  _speechState.paused = false;
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+  }
+  _updateSpeechBarUi();
+}
+
+function toggleSpeechPause() {
+  if (!_speechState.active || !('speechSynthesis' in window)) return;
+  if (_speechState.paused) {
+    window.speechSynthesis.resume();
+    _speechState.paused = false;
+  } else {
+    window.speechSynthesis.pause();
+    _speechState.paused = true;
+  }
+  _updateSpeechBarUi();
+}
+
+function cycleSpeechRate() {
+  const rates = [0.9, 1.0, 1.15, 1.3];
+  const next = rates[(rates.indexOf(_speechState.rate) + 1) % rates.length];
+  _speechState.rate = next;
+  if (_speechState.active) {
+    window.speechSynthesis.cancel();
+    _speechState.paused = false;
+    _speechState.runToken++;
+    _speakCurrentBlock(_speechState.runToken);
+  } else {
+    _updateSpeechBarUi();
+  }
+}
+
+function toggleSpeechAcronymMode() {
+  _speechState.acronymMode = _speechState.acronymMode === 'interpret' ? 'spell' : 'interpret';
+  if (_speechState.active) {
+    window.speechSynthesis.cancel();
+    _speechState.paused = false;
+    _speechState.runToken++;
+    _speakCurrentBlock(_speechState.runToken);
+  } else {
+    _updateSpeechBarUi();
+  }
+}

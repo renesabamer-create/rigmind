@@ -1994,3 +1994,65 @@
             background: rgba(245, 158, 11, 0.12);
             border-color: rgba(217, 119, 6, 0.4);
         }
+
+        /* Voice Dictation & Synchronized Speech Player */
+        @keyframes micPulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+            50% { box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
+        }
+        .btn-dictate-active {
+            background: rgba(239, 68, 68, 0.18) !important;
+            border-color: var(--crimson) !important;
+            color: #FCA5A5 !important;
+            animation: micPulse 1.3s infinite;
+        }
+        html[data-theme="light"] .btn-dictate-active {
+            color: #B91C1C !important;
+            background: rgba(220, 38, 38, 0.12) !important;
+        }
+        .speech-player-bar {
+            position: fixed;
+            left: 50%;
+            bottom: 18px;
+            transform: translateX(-50%);
+            z-index: 220;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            max-width: calc(100vw - 24px);
+            background: var(--panel-bg);
+            border: 1px solid var(--cyan);
+            border-radius: 999px;
+            padding: 6px 12px 6px 14px;
+            box-shadow: var(--shadow-pop);
+            animation: toastIn 0.16s ease-out;
+        }
+        .speech-status-text {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.76rem;
+            font-weight: 600;
+            color: var(--cyan);
+            max-width: 280px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .speech-controls {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        @media (max-width: 768px) {
+            .speech-player-bar {
+                bottom: 58px;
+                border-radius: 10px;
+                width: calc(100vw - 16px);
+                justify-content: space-between;
+            }
+            .speech-status-text {
+                max-width: 100%;
+            }
+        }
