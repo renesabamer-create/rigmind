@@ -12,6 +12,7 @@ from src.engine.text_rules import (
     ACRONYMS,
     GLOSSARY,
     extract_number_units,
+    normalize_field_contractions,
     spanish_residue,
 )
 
@@ -643,9 +644,11 @@ def _translation_user_prompt(
             )
     prof = get_discipline_profile(discipline)
     style_note = (
-        "OUTPUT STYLE: Clear technical SPE narrative sentences preserving standard oilfield acronyms and exact measurements."
+        "OUTPUT STYLE: Clear technical SPE narrative sentences preserving standard oilfield acronyms and exact measurements. "
+        "Expand shorthand like Qiny/Piny/Long/arriba-neutro-abajo into clear terms (injection rate (Qinj), injection pressure (Pinj), length, pick-up weight / neutral string weight / slack-off weight)."
         if style == "narrative"
-        else "OUTPUT STYLE: Concise IADC/OpenWells telegraphic DOR style (e.g., RIH w/, @, M/U, B/O, L/D, POOH, w/ 0 psi bleed-off)."
+        else "OUTPUT STYLE: Concise IADC/OpenWells telegraphic DOR style (e.g., RIH w/, @, M/U, B/O, L/D, POOH, w/ 0 psi bleed-off). "
+             "Convert informal Spanish shorthand to compact standard SPE/IADC acronyms: Qiny->Qinj, Piny->Pinj, Pcab->THP, Pan->CHP, Pfon->BHP, Long->L, Prof->MD, arriba/neutro/abajo->PUW/SW/SOW."
     )
     return (
         f"DISCIPLINE FOCUS ({prof['label']}):\n{prof['translator_glossary']}\n"
@@ -836,7 +839,8 @@ def translate_to_iadc_english(
                 translated, label = callers[selected](), PROVIDER_LABEL[selected]
             else:
                 raise RuntimeError(f"Proveedor no soportado: {selected}")
-            translated = _space_event_paragraphs_en(normalize_dates_and_times_en(translated))
+            en_mode = "en_narrative" if style == "narrative" else "en_iadc"
+            translated = _space_event_paragraphs_en(normalize_dates_and_times_en(normalize_field_contractions(translated, mode=en_mode)))
             return translated, label, audit_translation_qaqc(translated, spanish_text)
         except Exception as e:
             err = str(e)[:220]
@@ -845,7 +849,8 @@ def translate_to_iadc_english(
                 f"Detalle: {err}\n\n"
                 f"--- [BORRADOR OFFLINE — NO USAR COMO DOR FINAL] ---\n\n"
             )
-            draft = _space_event_paragraphs_en(normalize_dates_and_times_en(offline_standardized_translation(spanish_text)))
+            en_mode = "en_narrative" if style == "narrative" else "en_iadc"
+            draft = _space_event_paragraphs_en(normalize_dates_and_times_en(normalize_field_contractions(offline_standardized_translation(spanish_text), mode=en_mode)))
             qaqc = audit_translation_qaqc(draft, spanish_text)
             qaqc["findings"].insert(0, {
                 "agent": "translation-qaqc", "severity": "critical",
@@ -863,7 +868,8 @@ def translate_to_iadc_english(
         "Configure una clave en la barra superior para traducir con IA.\n\n"
         "--- [BORRADOR — NO USAR COMO DOR FINAL] ---\n\n"
     )
-    draft = _space_event_paragraphs_en(normalize_dates_and_times_en(offline_standardized_translation(spanish_text)))
+    en_mode = "en_narrative" if style == "narrative" else "en_iadc"
+    draft = _space_event_paragraphs_en(normalize_dates_and_times_en(normalize_field_contractions(offline_standardized_translation(spanish_text), mode=en_mode)))
     qaqc = audit_translation_qaqc(draft, spanish_text)
     qaqc["findings"].insert(0, {
         "agent": "translation-qaqc", "severity": "warning",

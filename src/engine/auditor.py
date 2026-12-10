@@ -27,7 +27,7 @@ from src.engine.period import (
     parse_period,
 )
 from src.engine.store import extract_well_state_from_text, get_well_state, upsert_well_state
-from src.engine.text_rules import TYPO_RULES, VAGUE_PHRASES, spanish_residue
+from src.engine.text_rules import TYPO_RULES, VAGUE_PHRASES, normalize_field_contractions, spanish_residue
 
 PROFILES_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "data", "well_profiles.json")
 
@@ -285,6 +285,48 @@ def check_dates(text: str) -> List[Dict[str, Any]]:
                 evidence_line=line, evidence_quote=_norm(m.group(0)),
                 standard="Calendario / corte de facturación",
                 suggestion="Confirme la fecha real con el taladro y corríjala manualmente.",
+            ))
+    return out
+
+
+def check_pull_test_weights(text: str) -> List[Dict[str, Any]]:
+    """Valida coherencia física de pesos en pull test: PUW (arriba) >= SW (neutro) >= SOW (abajo)."""
+    out: List[Dict[str, Any]] = []
+    rx_puw = re.compile(r"\b(?:arriba|puw|pick-?up(?:\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
+    rx_sw = re.compile(r"\b(?:neutro|sw|neutral(?:\s+string\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
+    rx_sow = re.compile(r"\b(?:abajo|sow|slack-?off(?:\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
+
+    def _to_lb(m: Optional[re.Match]) -> Optional[float]:
+        if not m:
+            return None
+        val = float(m.group(1).replace(",", ""))
+        unit = (m.group(2) or "lb").lower()
+        return val * 1000.0 if unit.startswith("k") else val
+
+    for idx, line in enumerate(text.splitlines(), 1):
+        puw = _to_lb(rx_puw.search(line))
+        sw = _to_lb(rx_sw.search(line))
+        sow = _to_lb(rx_sow.search(line))
+        if sum(x is not None for x in (puw, sw, sow)) < 2:
+            continue
+        anomalies = []
+        if puw is not None and sw is not None and puw < sw:
+            anomalies.append(f"PUW ({puw:g} lb) < Neutro/SW ({sw:g} lb)")
+        if sw is not None and sow is not None and sw < sow:
+            anomalies.append(f"Neutro/SW ({sw:g} lb) < SOW ({sow:g} lb)")
+        if puw is not None and sow is not None and puw < sow:
+            anomalies.append(f"PUW ({puw:g} lb) < SOW ({sow:g} lb)")
+        if anomalies:
+            out.append(_finding(
+                "tally",
+                "critical",
+                "ERROR FÍSICO EN PULL TEST",
+                f"Inconsistencia en pesos de tensión (PUW / SW / SOW): {'; '.join(anomalies)}.",
+                evidence_line=idx,
+                evidence_quote=line.strip(),
+                standard="Mecánica de sarta / Slickline (PUW >= SW >= SOW)",
+                suggestion="Verifique si invirtió los valores de peso subiendo (PUW), neutro (SW) y bajando (SOW).",
+                op="SLICKLINE",
             ))
     return out
 
@@ -738,6 +780,7 @@ def run_audit(
     # -- reescritura determinista del texto -------------------------------
     corrected, typo_findings = apply_typo_rules(corrected)
     findings.extend(typo_findings)
+    corrected = normalize_field_contractions(corrected, mode="es_compact")
 
     # -- verificaciones sobre el texto corregido --------------------------
     checks = [
@@ -751,6 +794,7 @@ def run_audit(
         check_vague(corrected),
         check_well_profile(corrected, effective_well) if not is_isolated_well else [],
         check_slickline(corrected),
+        check_pull_test_weights(corrected),
     ]
     for group in checks:
         findings.extend(group)

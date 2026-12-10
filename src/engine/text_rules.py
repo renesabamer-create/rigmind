@@ -268,10 +268,65 @@ SPANISH_RESIDUE_RE = re.compile(
     r"empacadura|válvula|preventor|ariete|prueba|integridad|acumulador|"
     r"recibo|tarifa|cargas|movilizaci[oó]n|tormenta|el[eé]ctrica|"
     r"clase|grado|rosca|pi[lda]|bola|asentamiento|anclaje|sobretensi[oó]n|"
-    r"vueltas|derecha|izquierda|sin|cabeza|pozo|superficie"
+    r"vueltas|derecha|izquierda|sin|cabeza|pozo|superficie|"
+    r"qiny|piny|pcab|pfon|arriba|neutro|abajo"
     r")\b",
     re.IGNORECASE,
 )
+
+
+def normalize_field_contractions(text: str, mode: str = "es_compact") -> str:
+    """
+    Normalizes informal Spanish field shorthand (Qiny, Piny, Long, arriba/neutro/abajo)
+    into compact international SPE/IADC notation (es_compact / en_iadc) or expanded
+    narrative English (en_narrative).
+    """
+    out = text or ""
+    if not out:
+        return out
+
+    if mode == "en_narrative":
+        subs = [
+            (r"\bQ\s*iny\b", "injection rate (Qinj)"),
+            (r"\bP\s*iny\b", "injection pressure (Pinj)"),
+            (r"\bP\s*cab\b", "tubing head pressure (THP)"),
+            (r"\bP\s*an\b", "casing head pressure (CHP)"),
+            (r"\bP\s*fon\b", "bottom hole pressure (BHP)"),
+            (r"\bT\s*cab\b", "wellhead temperature (WHT)"),
+            (r"\bT\s*fon\b", "bottom hole temperature (BHT)"),
+            (r"\bLong\.?\s*(?=[:=]?\s*\d)", "length "),
+            (r"\bProf\.?\s*(?=[:=]?\s*\d)", "measured depth "),
+            (r"\bVol\.?\s*acum\.?\b", "cumulative volume"),
+            (r"\bVol\.?\s*rec\.?\b", "recovered volume"),
+            (r"\barriba\s*[:=]?\s*(\d+(?:[.,]\d+)?\s*(?:k?lbs?|lb))\b", r"pick-up weight \1"),
+            (r"\bneutro\s*[:=]?\s*(\d+(?:[.,]\d+)?\s*(?:k?lbs?|lb))\b", r"neutral string weight \1"),
+            (r"\babajo\s*[:=]?\s*(\d+(?:[.,]\d+)?\s*(?:k?lbs?|lb))\b", r"slack-off weight \1"),
+        ]
+    else:
+        # Compact SPE/IADC standard for both es_compact and en_iadc
+        subs = [
+            (r"\bQ\s*iny\b", "Qinj"),
+            (r"\bP\s*iny\b", "Pinj"),
+            (r"\bP\s*cab\b", "THP"),
+            (r"\bP\s*an\b", "CHP"),
+            (r"\bP\s*fon\b", "BHP"),
+            (r"\bT\s*cab\b", "WHT"),
+            (r"\bT\s*fon\b", "BHT"),
+            (r"\bLong\.?\s*(?=[:=]?\s*\d)", "L "),
+            (r"\bProf\.?\s*(?=[:=]?\s*\d)", "MD "),
+            (r"\barriba\s*[:=]?\s*(\d+(?:[.,]\d+)?\s*(?:k?lbs?|lb))\b", r"PUW \1"),
+            (r"\bneutro\s*[:=]?\s*(\d+(?:[.,]\d+)?\s*(?:k?lbs?|lb))\b", r"SW \1"),
+            (r"\babajo\s*[:=]?\s*(\d+(?:[.,]\d+)?\s*(?:k?lbs?|lb))\b", r"SOW \1"),
+        ]
+        if mode == "en_iadc":
+            subs.extend([
+                (r"\bVol\.?\s*acum\.?\b", "Cum Vol"),
+                (r"\bVol\.?\s*rec\.?\b", "Rec Vol"),
+            ])
+
+    for pat, repl in subs:
+        out = re.sub(pat, repl, out, flags=re.IGNORECASE)
+    return out
 
 
 def spanish_residue(text: str) -> List[str]:

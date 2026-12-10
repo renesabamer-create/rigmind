@@ -325,3 +325,28 @@ def test_translation_paragraph_spacing():
     en, src, qaqc = translate_to_iadc_english(txt, well_name="Yopo-1", force_offline=True)
     assert "\n\n06:30 - 08:00:" in en
 
+
+def test_compact_contractions_and_pull_test_validation():
+    from src.engine.translator import translate_to_iadc_english
+
+    txt_ok = "10:00 - 11:00: Pull test @ 10000 ft, arriba 615 lb / neutro 540 lb / abajo 300 lb; Piny 3200 psi, Qiny 3927 BPD, Long 1.27 ft."
+    res_ok = run_audit(txt_ok, well_name="Aislado", use_ai=False)
+    assert "PUW 615 lb" in res_ok["corrected_spanish"]
+    assert "SW 540 lb" in res_ok["corrected_spanish"]
+    assert "SOW 300 lb" in res_ok["corrected_spanish"]
+    assert "Pinj" in res_ok["corrected_spanish"]
+    assert "Qinj" in res_ok["corrected_spanish"]
+    assert "L 1.27 ft" in res_ok["corrected_spanish"]
+    assert not any("PULL TEST" in f["badge"] for f in res_ok["agent_findings"])
+
+    txt_bad = "10:00 - 11:00: Pull test @ 10000 ft, arriba 300 lb / neutro 540 lb / abajo 615 lb."
+    res_bad = run_audit(txt_bad, well_name="Aislado", use_ai=False)
+    assert any("ERROR FÍSICO EN PULL TEST" in f["badge"] for f in res_bad["agent_findings"])
+
+    en_iadc, _, _ = translate_to_iadc_english(txt_ok, well_name="Aislado", force_offline=True, style="iadc")
+    assert "PUW 615 lb" in en_iadc and "Pinj" in en_iadc and "Qinj" in en_iadc
+
+    en_nar, _, _ = translate_to_iadc_english(txt_ok, well_name="Aislado", force_offline=True, style="narrative")
+    assert "pick-up weight 615 lb" in en_nar and "injection pressure (Pinj)" in en_nar
+
+
