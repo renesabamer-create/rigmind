@@ -614,7 +614,15 @@ async function loadSampleData() {
 /* ------------------------------------------------------------------ */
 /* Render de hallazgos y completitud                                   */
 /* ------------------------------------------------------------------ */
-function focusLineInBox2(lineNumber, quote) {
+function _selectCardVisual(cardEl) {
+  document.querySelectorAll('#findingsListContainer .finding-card.is-selected-finding').forEach((c) => {
+    c.classList.remove('is-selected-finding');
+  });
+  if (cardEl) cardEl.classList.add('is-selected-finding');
+}
+
+function focusLineInBox2(lineNumber, quote, cardEl) {
+  _selectCardVisual(cardEl);
   const editor = $('polishedTextInput');
   if (!editor) return;
   if (isDiffMode) toggleDiffMode();
@@ -636,7 +644,35 @@ function focusLineInBox2(lineNumber, quote) {
     }
   }
   editor.setSelectionRange(selStart, selEnd);
-  editor.scrollTop = Math.max(0, (idxLine - 3) * 20);
+  syncPeerBoxFromCursor('box2');
+  if (activeSyncKey) {
+    _scrollEditorToBlock(editor, $('box2Backdrop'), activeSyncKey, true);
+  }
+}
+
+function focusTranslationFinding(f, cardEl) {
+  _selectCardVisual(cardEl);
+  const outEl = $('englishOutputBox');
+  if (!outEl) return;
+  if (isAlignedMode) toggleAlignedView();
+  outEl.focus();
+  const val = outEl.value || '';
+  const quote = (f && f.evidence && f.evidence.quote) ? f.evidence.quote.trim() : '';
+  let idx = quote ? val.toLowerCase().indexOf(quote.toLowerCase()) : -1;
+  if (idx === -1 && f && f.message) {
+    const m = f.message.match(/:\s*([^\n.,;]+)/);
+    if (m) {
+      const tok = m[1].trim().split(/[,\s]+/)[0];
+      if (tok) idx = val.toLowerCase().indexOf(tok.toLowerCase());
+    }
+  }
+  if (idx !== -1) {
+    outEl.setSelectionRange(idx, idx + (quote ? quote.length : 8));
+  }
+  syncPeerBoxFromCursor('box4');
+  if (activeSyncKey) {
+    _scrollEditorToBlock(outEl, $('box4Backdrop'), activeSyncKey, true);
+  }
 }
 
 function _stableSlug(s) {
@@ -1183,7 +1219,7 @@ function _getCursorBlock(textareaEl) {
   return blk ? { ...blk, allBlocks: parsed.blocks } : null;
 }
 
-function _scrollEditorToBlock(textareaEl, backdropEl, targetKey) {
+function _scrollEditorToBlock(textareaEl, backdropEl, targetKey, forceCenter) {
   if (!textareaEl || !targetKey) return;
   let blockTop = null;
   let blockBottom = null;
@@ -1206,7 +1242,7 @@ function _scrollEditorToBlock(textareaEl, backdropEl, targetKey) {
   const viewH = textareaEl.clientHeight || 300;
   const curTop = textareaEl.scrollTop || 0;
   const isVisible = blockTop >= curTop + 8 && blockTop <= curTop + viewH - 56;
-  if (isVisible) return;
+  if (isVisible && !forceCenter) return;
   const targetTop = Math.max(0, blockTop - Math.round(viewH * 0.18));
   textareaEl.scrollTop = targetTop;
   if (backdropEl) backdropEl.scrollTop = targetTop;
@@ -1459,6 +1495,13 @@ function _buildChecklistCard(item) {
   const isMissing = item.kind === 'missing' || item.kind === 'missing_header';
   const kindCls = isRewrite ? ' kind-rewrite' : (isMissing ? ' kind-missing' : '');
   const card = el('div', 'finding-card sev-' + sev + ' state-' + st.status + kindCls + (hasLine ? ' clickable' : ''));
+  if (hasLine) {
+    card.title = 'Clic para ubicar en Caja 2 y sincronizar Caja 1 y Caja 4';
+    card.addEventListener('click', (e) => {
+      if (e.target && e.target.closest('button, input, a, select')) return;
+      focusLineInBox2(item.evidence.line, item.evidence.quote, card);
+    });
+  }
 
   const head = el('div', 'finding-head');
   if (sev === 'critical') head.appendChild(el('span', 'chk-tag-pill tag-crit', 'ERROR'));
@@ -1488,7 +1531,7 @@ function _buildChecklistCard(item) {
       evi.title = 'Clic para ir a L' + item.evidence.line + ' en Caja 2';
       evi.addEventListener('click', (e) => {
         e.stopPropagation();
-        focusLineInBox2(item.evidence.line, item.evidence.quote);
+        focusLineInBox2(item.evidence.line, item.evidence.quote, card);
       });
     }
     card.appendChild(evi);
@@ -1503,7 +1546,7 @@ function _buildChecklistCard(item) {
   if (hasLine) {
     const btnGo = el('button', 'chk-act-btn', '🎯 Ir L' + item.evidence.line);
     btnGo.type = 'button';
-    btnGo.onclick = (e) => { e.stopPropagation(); focusLineInBox2(item.evidence.line, item.evidence.quote); };
+    btnGo.onclick = (e) => { e.stopPropagation(); focusLineInBox2(item.evidence.line, item.evidence.quote, card); };
     actions.appendChild(btnGo);
   }
 
@@ -1669,11 +1712,15 @@ function renderChecklistBoard() {
 
 function findingCard(f) {
   const sev = (f.severity || 'info').toLowerCase();
+  const isTranslationQaqc = f.agent === 'translation-qaqc';
   const hasLine = f.evidence && f.evidence.line;
-  const card = el('div', 'finding-card sev-' + sev + (hasLine ? ' clickable' : ''));
-  if (hasLine) {
-    card.title = 'Clic para ir a la línea L' + f.evidence.line + ' en Caja 2';
-    card.addEventListener('click', () => focusLineInBox2(f.evidence.line, f.evidence.quote));
+  const card = el('div', 'finding-card sev-' + sev + ((hasLine || isTranslationQaqc) ? ' clickable' : ''));
+  if (isTranslationQaqc) {
+    card.title = 'Clic para ubicar en Caja 4 (Inglés) y sincronizar Caja 2';
+    card.addEventListener('click', () => focusTranslationFinding(f, card));
+  } else if (hasLine) {
+    card.title = 'Clic para ubicar en Caja 2 y sincronizar Caja 1 y Caja 4';
+    card.addEventListener('click', () => focusLineInBox2(f.evidence.line, f.evidence.quote, card));
   }
   const head = el('div', 'finding-head', f.badge || 'Hallazgo');
   const agent = el('span', 'finding-agent', ' · ' + (f.agent || ''));

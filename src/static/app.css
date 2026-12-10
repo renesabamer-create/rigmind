@@ -2140,3 +2140,11 @@
             background: rgba(5, 150, 105, 0.1);
             color: #065F46;
         }
+        .finding-card.is-selected-finding {
+            border-color: var(--cyan) !important;
+            box-shadow: 0 0 0 1px rgba(0, 210, 180, 0.35);
+            background: rgba(0, 210, 180, 0.06);
+        }
+        html[data-theme="light"] .finding-card.is-selected-finding {
+            background: rgba(13, 148, 136, 0.08);
+        }

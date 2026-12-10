@@ -516,7 +516,7 @@ async def index():
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=31">
+    <link rel="stylesheet" href="/static/app.css?v=33">
 </head>
 <body>
     <svg class="svg-sprite" style="display:none;" aria-hidden="true">
@@ -903,7 +903,7 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=32"></script>
+    <script src="/static/app.js?v=33"></script>
 </body>
 </html>"""
     return HTMLResponse(
