@@ -321,9 +321,57 @@ function removeSavedApiProvider(provider, e) {
   showToast('🗑️ Clave de ' + (PROVIDER_LABEL[provider] || provider) + ' eliminada.');
 }
 
+async function _fetchWithVaultFailover(endpoint, buildBody, kind) {
+  const vault = _readApiVault();
+  const activeProv = getClientProvider();
+  const candidates = [];
+  if (activeProv && vault.keys && vault.keys[activeProv]) {
+    candidates.push({ provider: activeProv, apiKey: vault.keys[activeProv] });
+  }
+  Object.keys(vault.keys || {}).forEach((p) => {
+    if (p !== activeProv && vault.keys[p]) {
+      candidates.push({ provider: p, apiKey: vault.keys[p] });
+    }
+  });
+  if (!candidates.length) {
+    candidates.push({ provider: activeProv, apiKey: getClientApiKey() });
+  }
+
+  let lastResult = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(buildBody(cand.apiKey, cand.provider)),
+    });
+    const data = await res.json();
+    lastResult = { res, data };
+    if (!res.ok) {
+      if (i < candidates.length - 1) continue;
+      return lastResult;
+    }
+    const aiFailed = kind === 'audit'
+      ? (data.agent_findings || []).some((f) => /FALLÓ LA IA|IA NO DISPONIBLE/i.test(f.badge || ''))
+      : ((data.engine_source || '').toLowerCase().includes('falló') ||
+         (data.translation_qaqc && (data.translation_qaqc.findings || []).some((f) => /FALLÓ LA IA/i.test(f.badge || ''))));
+
+    if (!aiFailed) {
+      if (i > 0) {
+        const failedLbl = PROVIDER_LABEL[candidates[0].provider] || candidates[0].provider.toUpperCase();
+        const okLbl = PROVIDER_LABEL[cand.provider] || cand.provider.toUpperCase();
+        showToast('⚠️ ' + failedLbl + ' sin saldo o no disponible; usando ' + okLbl + ' automáticamente.', 'warning');
+      }
+      return lastResult;
+    }
+  }
+  return lastResult;
+}
+
 function detectProviderFromKey(key) {
   if (!key) return 'auto';
   const k = key.trim();
+  if (k.startsWith('sk-or-')) return 'openrouter';
   if (k.startsWith('sk-ant-')) return 'anthropic';
   if (k.startsWith('gsk_')) return 'groq';
   if (k.startsWith('sk-') && k.length <= 36) return 'deepseek';
@@ -334,6 +382,7 @@ function detectProviderFromKey(key) {
 
 const PROVIDER_LABEL = {
   deepseek: '🐳 DeepSeek',
+  openrouter: '🟠 OpenRouter',
   openai: '🟢 OpenAI',
   anthropic: '🟣 Claude',
   groq: '⚡ Groq',
@@ -360,6 +409,7 @@ function renderApiVault() {
     '<select id="providerSelect" class="meta-input" style="padding:3px 5px;font-size:.74rem;border-radius:4px;">' +
     '<option value="auto">🤖 Auto-Detectar</option>' +
     '<option value="deepseek">🐳 DeepSeek (V3 / R1)</option>' +
+    '<option value="openrouter">🟠 OpenRouter (Multi / :free)</option>' +
     '<option value="openai">🟢 OpenAI (GPT-4o)</option>' +
     '<option value="anthropic">🟣 Claude 3.5</option>' +
     '<option value="groq">⚡ Groq (Llama 3.3)</option>' +
@@ -1314,19 +1364,14 @@ async function retranslateActiveParagraph() {
 
   if (btn) { btn.disabled = true; btn.innerText = '⏳ Traduciendo...'; }
   try {
-    const res = await fetch('/api/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        polished_spanish: esBlk.text,
-        well_name: well,
-        api_key: getClientApiKey(),
-        provider: getClientProvider(),
-        discipline: disc,
-        style: style,
-      }),
-    });
-    const data = await res.json();
+    const { res, data } = await _fetchWithVaultFailover('/api/translate', (apiKey, provider) => ({
+      polished_spanish: esBlk.text,
+      well_name: well,
+      api_key: apiKey,
+      provider: provider,
+      discipline: disc,
+      style: style,
+    }), 'translate');
     if (!res.ok) throw new Error(data.error || 'Error al re-traducir párrafo');
 
     const newEnPara = (data.english_iadc || '').trim();
@@ -1390,23 +1435,18 @@ async function auditActiveParagraph() {
 
   if (btn) { btn.disabled = true; btn.innerText = '⏳ Auditando...'; }
   try {
-    const res = await fetch('/api/audit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        raw_text: blk.text,
-        well_name: well,
-        period_start: start,
-        period_end: end,
-        api_key: getClientApiKey(),
-        provider: getClientProvider(),
-        use_ai: true,
-        persist_well_state: false,
-        mode: blk.timeKey ? 'timed' : 'fragment',
-        context_hint: contextHint || null,
-      }),
-    });
-    const data = await res.json();
+    const { res, data } = await _fetchWithVaultFailover('/api/audit', (apiKey, provider) => ({
+      raw_text: blk.text,
+      well_name: well,
+      period_start: start,
+      period_end: end,
+      api_key: apiKey,
+      provider: provider,
+      use_ai: true,
+      persist_well_state: false,
+      mode: blk.timeKey ? 'timed' : 'fragment',
+      context_hint: contextHint || null,
+    }), 'audit');
     if (!res.ok) throw new Error(data.error || 'Error al auditar párrafo');
 
     const newPara = (data.corrected_spanish || blk.text).trim();
@@ -1942,24 +1982,19 @@ async function _executeAudit(text, useAi, triggerBtn, busyLabel, idleLabel, opts
     : (($('disciplineSelect') || {}).value || '');
 
   try {
-    const res = await fetch('/api/audit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        raw_text: text,
-        well_name: well,
-        period_start: start,
-        period_end: end,
-        api_key: getClientApiKey(),
-        provider: getClientProvider(),
-        use_ai: useAi,
-        persist_well_state: !!options.persistWellState,
-        baseline_text: options.baselineText !== undefined ? options.baselineText : null,
-        mode: options.mode || mode,
-        discipline_override: discOverride || null,
-      }),
-    });
-    const data = await res.json();
+    const { res, data } = await _fetchWithVaultFailover('/api/audit', (apiKey, provider) => ({
+      raw_text: text,
+      well_name: well,
+      period_start: start,
+      period_end: end,
+      api_key: apiKey,
+      provider: provider,
+      use_ai: useAi,
+      persist_well_state: !!options.persistWellState,
+      baseline_text: options.baselineText !== undefined ? options.baselineText : null,
+      mode: options.mode || mode,
+      discipline_override: discOverride || null,
+    }), useAi ? 'audit' : 'offline');
     if (!res.ok) throw new Error(data.error || 'Error del servidor');
     applyAuditResponse(data, start, end, options);
   } catch (err) {
@@ -2265,19 +2300,14 @@ async function runStage2Translate() {
     (window.latestAuditData && window.latestAuditData.detected_discipline && window.latestAuditData.detected_discipline.code) || null;
 
   try {
-    const res = await fetch('/api/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        polished_spanish: text,
-        well_name: well,
-        api_key: getClientApiKey(),
-        provider: getClientProvider(),
-        discipline: disc,
-        style: style,
-      }),
-    });
-    const data = await res.json();
+    const { res, data } = await _fetchWithVaultFailover('/api/translate', (apiKey, provider) => ({
+      polished_spanish: text,
+      well_name: well,
+      api_key: apiKey,
+      provider: provider,
+      discipline: disc,
+      style: style,
+    }), 'translate');
     if (!res.ok) throw new Error(data.error || 'Error del servidor');
     out.value = data.english_iadc || '';
     _captureTranslationSnapshot(text);
@@ -2394,17 +2424,12 @@ async function retranslateAlignedRow(timeKey, esBody, btn) {
   if (!outEl) return;
   if (btn) { btn.disabled = true; btn.innerText = '⏳'; }
   try {
-    const res = await fetch('/api/translate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        polished_spanish: esLine,
-        well_name: well,
-        api_key: getClientApiKey(),
-        provider: getClientProvider(),
-      }),
-    });
-    const data = await res.json();
+    const { res, data } = await _fetchWithVaultFailover('/api/translate', (apiKey, provider) => ({
+      polished_spanish: esLine,
+      well_name: well,
+      api_key: apiKey,
+      provider: provider,
+    }), 'translate');
     if (!res.ok) throw new Error(data.error || 'Error al re-traducir');
     const newEnLine = (data.english_iadc || '').trim().split('\n')[0] || '';
     const enRows = _parseTimedLines(outEl.value);

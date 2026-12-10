@@ -6,7 +6,7 @@ from collections import Counter
 from typing import Dict, Any, Tuple, List, Optional
 
 from src.engine.disciplines import get_discipline_profile
-from src.engine.llm_network import execute_llm_request, execute_groq_chat, detect_provider
+from src.engine.llm_network import execute_llm_request, execute_groq_chat, execute_openrouter_chat, detect_provider
 from src.engine.learning_memory import select_relevant_examples
 from src.engine.text_rules import (
     ACRONYMS,
@@ -792,11 +792,31 @@ def call_gemini_translation(text: str, api_key: str, well_name: str = "Well",
 # DISPATCHER
 # ==============================================================================
 
+def call_openrouter_translation(text: str, api_key: str, well_name: str = "Well", model: str = "deepseek/deepseek-chat",
+                                discipline: Optional[str] = None, style: str = "iadc") -> Tuple[str, str]:
+    """Translates using OpenRouter with automatic fallback to openrouter/free."""
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": ELITE_IADC_SYSTEM_PROMPT},
+            {"role": "user", "content": _translation_user_prompt(text, well_name, discipline=discipline, style=style)}
+        ],
+        "temperature": 0.05,
+        "max_tokens": 8192
+    }
+    result, used_model = execute_openrouter_chat(api_key, payload, timeout=45)
+    choices = result.get("choices", [])
+    if choices:
+        return choices[0].get("message", {}).get("content", "").strip(), f"OpenRouter ({used_model})"
+    raise ValueError("OpenRouter returned an empty response")
+
+
 PROVIDER_LABEL = {
     "deepseek": "DeepSeek (deepseek-chat)",
     "openai": "OpenAI (gpt-4o-mini)",
     "anthropic": "Anthropic (Claude 3.5 Haiku)",
     "groq": "Groq (Llama 3.3 70B)",
+    "openrouter": "OpenRouter",
     "gemini": "Google Gemini (flash)",
 }
 
@@ -818,6 +838,7 @@ def translate_to_iadc_english(
     effective_key = (
         api_key
         or os.environ.get("DEEPSEEK_API_KEY")
+        or os.environ.get("OPENROUTER_API_KEY")
         or os.environ.get("OPENAI_API_KEY")
         or os.environ.get("ANTHROPIC_API_KEY")
         or os.environ.get("GROQ_API_KEY")
@@ -835,6 +856,8 @@ def translate_to_iadc_english(
         try:
             if selected == "gemini":
                 translated, label = call_gemini_translation(spanish_text, effective_key, well_name=well_name, discipline=discipline, style=style)
+            elif selected == "openrouter":
+                translated, label = call_openrouter_translation(spanish_text, effective_key, well_name=well_name, discipline=discipline, style=style)
             elif selected in callers:
                 translated, label = callers[selected](), PROVIDER_LABEL[selected]
             else:

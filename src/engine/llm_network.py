@@ -21,6 +21,8 @@ def detect_provider(key: str, requested: str = "auto") -> str:
     if requested and requested.lower() not in ("auto", "none", ""):
         return requested.lower()
     k = (key or "").strip()
+    if k.startswith("sk-or-"):
+        return "openrouter"
     if k.startswith("sk-ant-"):
         return "anthropic"
     if k.startswith("gsk_"):
@@ -148,6 +150,41 @@ def execute_groq_chat(api_key: str, payload: dict, timeout: int = 40) -> Tuple[d
         raise last_err
 
 
+_OPENROUTER_MODELS = (
+    "deepseek/deepseek-chat",
+    "openai/gpt-4o-mini",
+    "openrouter/free",
+)
+
+
+def execute_openrouter_chat(api_key: str, payload: dict, timeout: int = 45) -> Tuple[dict, str]:
+    """Executes an OpenRouter chat completion with automatic fallback to openrouter/free on credit/rate limits."""
+    k = api_key.strip()
+    url = "https://openrouter.ai/api/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {k}",
+        "HTTP-Referer": "https://rigmind.onrender.com",
+        "X-Title": "RigMind",
+    }
+    models = list(_OPENROUTER_MODELS)
+    req_model = payload.get("model")
+    if req_model and req_model not in models:
+        models.insert(0, req_model)
+    last_err: Exception = RuntimeError("OpenRouter sin respuesta")
+    for m in models:
+        try:
+            p = dict(payload, model=m)
+            return execute_llm_request(url, p, headers, timeout=timeout), m
+        except RuntimeError as e:
+            last_err = e
+            msg = str(e).lower()
+            # On insufficient credits (402), model unavailable (404), or rate limit (429), try next fallback (incl. :free)
+            if any(code in msg for code in ("402", "404", "429", "insufficient", "quota", "credit")):
+                continue
+            raise
+    raise last_err
+
+
 def test_ai_provider_connection(api_key: str, provider: str = "auto") -> Dict[str, Any]:
     """
     Probes an LLM provider with a fast 1-token request to verify connectivity and credentials.
@@ -189,6 +226,15 @@ def test_ai_provider_connection(api_key: str, provider: str = "auto") -> Dict[st
             }
             res, used_model = execute_groq_chat(k, payload, timeout=12)
             return {"success": True, "provider": "groq", "model": used_model, "message": f"Conexión exitosa con Groq ({used_model})"}
+
+        elif prov == "openrouter":
+            payload = {
+                "model": "deepseek/deepseek-chat",
+                "messages": [{"role": "user", "content": "ping"}],
+                "max_tokens": 1
+            }
+            res, used_model = execute_openrouter_chat(k, payload, timeout=14)
+            return {"success": True, "provider": "openrouter", "model": used_model, "message": f"Conexión exitosa con OpenRouter ({used_model})"}
 
         elif prov == "anthropic":
             url = "https://api.anthropic.com/v1/messages"

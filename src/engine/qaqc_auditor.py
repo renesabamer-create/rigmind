@@ -15,7 +15,7 @@ import re
 from typing import Any, Dict, Optional
 
 from src.engine.disciplines import get_discipline_profile
-from src.engine.llm_network import detect_provider, execute_llm_request, execute_groq_chat
+from src.engine.llm_network import detect_provider, execute_llm_request, execute_groq_chat, execute_openrouter_chat
 from src.engine.learning_memory import select_relevant_examples
 
 # ---------------------------------------------------------------------------
@@ -172,6 +172,20 @@ def call_ai_spanish_audit(
             "max_tokens": 8192,
         }
         res, _ = execute_groq_chat(k, payload, timeout=60)
+        choices = res.get("choices", [])
+        if choices:
+            out = choices[0].get("message", {}).get("content", "").strip()
+            return parse_audit_json(out) if out else None
+        return None
+
+    if prov == "openrouter":
+        payload = {
+            "model": "deepseek/deepseek-chat",
+            "messages": msgs,
+            "temperature": 0.1,
+            "max_tokens": 8192,
+        }
+        res, _ = execute_openrouter_chat(k, payload, timeout=60)
         choices = res.get("choices", [])
         if choices:
             out = choices[0].get("message", {}).get("content", "").strip()

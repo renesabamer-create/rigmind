@@ -350,3 +350,13 @@ def test_compact_contractions_and_pull_test_validation():
     assert "pick-up weight 615 lb" in en_nar and "injection pressure (Pinj)" in en_nar
 
 
+def test_openrouter_provider_detection():
+    from src.engine.llm_network import detect_provider
+
+    assert detect_provider("sk-or-v1-abcdef123456") == "openrouter"
+    assert detect_provider("sk-ant-api03-abcdef") == "anthropic"
+    assert detect_provider("gsk_abcdef123456") == "groq"
+    assert detect_provider("AIzaSyAbCdEf") == "gemini"
+
+
+

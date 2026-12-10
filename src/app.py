@@ -33,7 +33,7 @@ def _key_paths():
 
 
 def server_api_key() -> Optional[str]:
-    for env_k in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
+    for env_k in ("DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
         v = os.environ.get(env_k)
         if v and v.strip():
             return v.strip()
@@ -71,12 +71,13 @@ def _apply_api_key(key: str, provider: str) -> str:
     prov = detect_provider(key, requested=provider)
     env = {
         "deepseek": "DEEPSEEK_API_KEY",
+        "openrouter": "OPENROUTER_API_KEY",
         "openai": "OPENAI_API_KEY",
         "anthropic": "ANTHROPIC_API_KEY",
         "groq": "GROQ_API_KEY",
         "gemini": "GEMINI_API_KEY",
     }.get(prov, "GEMINI_API_KEY")
-    for k in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
+    for k in ("DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY"):
         os.environ.pop(k, None)
     os.environ[env] = key
     return prov
@@ -157,6 +158,7 @@ class ReportPayload(BaseModel):
 def _server_key_provider() -> Optional[str]:
     for prov, env_k in (
         ("deepseek", "DEEPSEEK_API_KEY"),
+        ("openrouter", "OPENROUTER_API_KEY"),
         ("openai", "OPENAI_API_KEY"),
         ("anthropic", "ANTHROPIC_API_KEY"),
         ("groq", "GROQ_API_KEY"),
@@ -281,7 +283,7 @@ async def save_api_key(req: ApiKeyConfigRequest):
 
 @app.delete("/api/config/api-key")
 async def delete_api_key():
-    for k in ["GEMINI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY"]:
+    for k in ["GEMINI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "GROQ_API_KEY"]:
         os.environ.pop(k, None)
     for path in _key_paths():
         if os.path.exists(path):
@@ -859,6 +861,7 @@ async def index():
                             <li><b>Google Gemini</b> (capa gratuita para pruebas): entra a <code>aistudio.google.com</code> → <i>Get API key</i> → <i>Create API key</i> (empieza por <code>AIza...</code>).</li>
                             <li><b>Groq / Llama 3.3</b> (muy rápido, capa gratuita): entra a <code>console.groq.com</code> → <i>API Keys</i> → <i>Create API Key</i> (empieza por <code>gsk_...</code>).</li>
                             <li><b>DeepSeek V3/R1</b> (muy económico para reportes largos): entra a <code>platform.deepseek.com</code> → <i>API keys</i> → <i>Create new API key</i> (<code>sk-...</code>).</li>
+                            <li><b>OpenRouter</b> (1 clave para múltiples modelos + respaldo <code>:free</code>): entra a <code>openrouter.ai/keys</code> → <i>Create Key</i> (empieza por <code>sk-or-v1-...</code>).</li>
                             <li><b>OpenAI (GPT-4o)</b> o <b>Anthropic (Claude 3.5)</b>: desde <code>platform.openai.com/api-keys</code> o <code>console.anthropic.com</code>.</li>
                         </ul>
                     </div>
@@ -903,7 +906,7 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=33"></script>
+    <script src="/static/app.js?v=34"></script>
 </body>
 </html>"""
     return HTMLResponse(
