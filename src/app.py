@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.00"
+APP_VERSION = "0.02.01"
 
 
 def _key_paths():
@@ -542,6 +542,7 @@ const SHELL_ASSETS = [
   '/',
   '/static/app.css?v={APP_VERSION}',
   '/static/app.js?v={APP_VERSION}',
+  '/static/logo-mark.svg?v={APP_VERSION}',
   '/static/favicon.svg?v=8'
 ];
 
@@ -655,7 +656,7 @@ async def index():
     <header class="top-sticky-header">
         <div class="header-row">
             <div class="logo-area" title="RigMind · Asistente de reportes de pozo">
-                <img src="/static/favicon.svg?v=8" alt="RigMind" class="brand-logo">
+                <img src="/static/logo-mark.svg?v=__APP_VERSION__" alt="RigMind" class="brand-logo">
                 <div class="logo-title"><span class="brand-rig">Rig</span><span class="brand-mind">Mind</span></div>
                 <span class="version-pill" id="appVersionBadge" title="Versión actual de RigMind"><span class="version-dot"></span>v__APP_VERSION__</span>
             </div>
