@@ -216,38 +216,109 @@ function _armConfirmButton(btn, confirmLabel, onConfirmed) {
 /* ------------------------------------------------------------------ */
 /* Clave de IA                                                         */
 /* ------------------------------------------------------------------ */
-function setClientApiKey(key, provider) {
-  inMemoryApiKey = key;
-  inMemoryProvider = provider;
+const API_VAULT_KEY = 'rigmind_api_vault_v1';
+let _inMemoryVault = { active: '', keys: {} };
+
+function _readApiVault() {
   try {
-    localStorage.setItem('rigmind_api_key', key);
-    localStorage.setItem('rigmind_provider', provider);
+    const raw = localStorage.getItem(API_VAULT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.keys === 'object') {
+        _inMemoryVault = { active: parsed.active || '', keys: { ...parsed.keys } };
+        return _inMemoryVault;
+      }
+    }
+    // Migrate legacy single-key storage once
+    const legKey = localStorage.getItem('rigmind_api_key');
+    if (legKey) {
+      let legProv = localStorage.getItem('rigmind_provider') || 'auto';
+      if (legProv === 'auto') legProv = detectProviderFromKey(legKey);
+      _inMemoryVault = { active: legProv, keys: { [legProv]: legKey } };
+      localStorage.setItem(API_VAULT_KEY, JSON.stringify(_inMemoryVault));
+      return _inMemoryVault;
+    }
   } catch (e) {}
+  return _inMemoryVault;
+}
+
+function _writeApiVault(vault) {
+  _inMemoryVault = { active: vault.active || '', keys: { ...(vault.keys || {}) } };
+  const activeKey = (_inMemoryVault.active && _inMemoryVault.keys[_inMemoryVault.active]) || '';
+  inMemoryApiKey = activeKey;
+  inMemoryProvider = _inMemoryVault.active || 'auto';
+  try {
+    localStorage.setItem(API_VAULT_KEY, JSON.stringify(_inMemoryVault));
+    if (activeKey) {
+      localStorage.setItem('rigmind_api_key', activeKey);
+      localStorage.setItem('rigmind_provider', _inMemoryVault.active);
+    } else {
+      localStorage.removeItem('rigmind_api_key');
+      localStorage.removeItem('rigmind_provider');
+    }
+  } catch (e) {}
+}
+
+function setClientApiKey(key, provider) {
+  const prov = (!provider || provider === 'auto') ? detectProviderFromKey(key) : provider;
+  const vault = _readApiVault();
+  vault.keys[prov] = key;
+  vault.active = prov;
+  _writeApiVault(vault);
 }
 
 function getClientApiKey() {
-  try {
-    const k = localStorage.getItem('rigmind_api_key');
-    if (k) return k;
-  } catch (e) {}
-  return inMemoryApiKey || '';
+  const vault = _readApiVault();
+  if (vault.active && vault.keys[vault.active]) return vault.keys[vault.active];
+  const firstProv = Object.keys(vault.keys)[0];
+  return firstProv ? vault.keys[firstProv] : (inMemoryApiKey || '');
 }
 
 function getClientProvider() {
-  try {
-    const p = localStorage.getItem('rigmind_provider');
-    if (p) return p;
-  } catch (e) {}
-  return inMemoryProvider || 'auto';
+  const vault = _readApiVault();
+  if (vault.active && vault.keys[vault.active]) return vault.active;
+  const firstProv = Object.keys(vault.keys)[0];
+  return firstProv || (inMemoryProvider || 'auto');
 }
 
 function clearClientApiKey() {
-  inMemoryApiKey = '';
-  inMemoryProvider = 'auto';
-  try {
-    localStorage.removeItem('rigmind_api_key');
-    localStorage.removeItem('rigmind_provider');
-  } catch (e) {}
+  _writeApiVault({ active: '', keys: {} });
+}
+
+function selectActiveApiProvider(provider) {
+  const vault = _readApiVault();
+  if (!vault.keys[provider]) return;
+  vault.active = provider;
+  _writeApiVault(vault);
+  renderApiVault();
+  fetch('/api/config/api-key', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ api_key: vault.keys[provider], provider }),
+  }).catch(() => {});
+  showToast('🔄 IA activa: ' + (PROVIDER_LABEL[provider] || provider.toUpperCase()), 'success');
+}
+
+function removeSavedApiProvider(provider, e) {
+  if (e) e.stopPropagation();
+  const vault = _readApiVault();
+  delete vault.keys[provider];
+  const remaining = Object.keys(vault.keys);
+  if (vault.active === provider) {
+    vault.active = remaining[0] || '';
+  }
+  _writeApiVault(vault);
+  if (vault.active && vault.keys[vault.active]) {
+    fetch('/api/config/api-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ api_key: vault.keys[vault.active], provider: vault.active }),
+    }).catch(() => {});
+  } else {
+    fetch('/api/config/api-key', { method: 'DELETE' }).catch(() => {});
+  }
+  renderApiVault();
+  showToast('🗑️ Clave de ' + (PROVIDER_LABEL[provider] || provider) + ' eliminada.');
 }
 
 function detectProviderFromKey(key) {
@@ -279,22 +350,54 @@ function toggleVaultPopover(e) {
 function renderApiVault() {
   const container = $('apiVaultContainer');
   const rigBadge = $('rigStatusBadge');
+  const vault = _readApiVault();
+  const savedProvs = Object.keys(vault.keys || {}).filter((p) => vault.keys[p]);
   const key = getClientApiKey();
   if (!container) return;
 
+  const addFormHtml =
+    '<div class="vault-add-row">' +
+    '<select id="providerSelect" class="meta-input" style="padding:3px 5px;font-size:.74rem;border-radius:4px;">' +
+    '<option value="auto">🤖 Auto-Detectar</option>' +
+    '<option value="deepseek">🐳 DeepSeek (V3 / R1)</option>' +
+    '<option value="openai">🟢 OpenAI (GPT-4o)</option>' +
+    '<option value="anthropic">🟣 Claude 3.5</option>' +
+    '<option value="groq">⚡ Groq (Llama 3.3)</option>' +
+    '<option value="gemini">🔵 Google Gemini</option>' +
+    '</select>' +
+    '<input type="password" id="secureApiKeyInput" class="api-input" placeholder="Pegar API Key..." autocomplete="off" spellcheck="false" onkeydown="if(event.key===\'Enter\') saveApiKeyClient()" style="flex:1;min-width:120px;letter-spacing:1px;">' +
+    '<button type="button" class="btn-vault-save" onclick="saveApiKeyClient()" title="Probar y guardar">💾</button>' +
+    '</div>';
+
   if (key) {
-    const detected = getClientProvider() === 'auto' ? detectProviderFromKey(key) : getClientProvider();
-    const label = PROVIDER_LABEL[detected] || 'IA';
+    const activeProv = getClientProvider() === 'auto' ? detectProviderFromKey(key) : getClientProvider();
+    const label = PROVIDER_LABEL[activeProv] || 'IA';
+    const countSuffix = savedProvs.length > 1 ? ' (' + savedProvs.length + ')' : '';
     if (rigBadge) {
       rigBadge.className = 'badge badge-emerald';
       rigBadge.innerText = label + ' conectado';
     }
+    const listHtml = savedProvs.map((p) => {
+      const isAct = p === activeProv;
+      const pLbl = PROVIDER_LABEL[p] || p.toUpperCase();
+      return (
+        '<div class="vault-item' + (isAct ? ' is-active' : '') + '" onclick="selectActiveApiProvider(\'' + p + '\')">' +
+        '<span class="vault-item-name">' + (isAct ? '✓ ' : '○ ') + pLbl + '</span>' +
+        '<div class="vault-item-btns" onclick="event.stopPropagation()">' +
+        '<button type="button" class="btn-vault-mini" onclick="testApiKeyClient(\'' + p + '\')" title="Probar conexión">🧪</button>' +
+        '<button type="button" class="btn-vault-mini btn-vault-del" onclick="removeSavedApiProvider(\'' + p + '\', event)" title="Eliminar esta clave">✕</button>' +
+        '</div>' +
+        '</div>'
+      );
+    }).join('');
+
     container.innerHTML =
-      '<button type="button" class="vault-pill vault-ok" onclick="toggleVaultPopover(event)" title="Clave guardada en este equipo y servidor local.">' + svgIco('i-lock') + ' ' + label + ' ▾</button>' +
-      '<div id="apiVaultPopover" class="vault-popover" onclick="event.stopPropagation()">' +
-      '<span style="font-size:.72rem;color:#34D399;font-weight:600;">' + label + ' (******)</span>' +
-      '<button type="button" class="btn-vault-action" onclick="testApiKeyClient()" title="Probar conexión">🧪 Probar</button>' +
-      '<button type="button" class="btn-vault-action" id="btnChangeApiKey" onclick="changeApiKey(this)" title="Cambiar clave">⚙️ Cambiar</button>' +
+      '<button type="button" class="vault-pill vault-ok" onclick="toggleVaultPopover(event)" title="Cambiar entre IAs guardadas o agregar otra">' + svgIco('i-lock') + ' ' + label + countSuffix + ' ▾</button>' +
+      '<div id="apiVaultPopover" class="vault-popover vault-popover-multi" onclick="event.stopPropagation()">' +
+      '<div class="vault-list-head">IAs guardadas (clic para usar):</div>' +
+      '<div class="vault-list">' + listHtml + '</div>' +
+      '<div class="vault-list-head" style="margin-top:4px;">+ Agregar o actualizar otra IA:</div>' +
+      addFormHtml +
       '</div>';
   } else {
     if (rigBadge) {
@@ -303,17 +406,8 @@ function renderApiVault() {
     }
     container.innerHTML =
       '<button type="button" class="vault-pill vault-warn" onclick="toggleVaultPopover(event)" title="Configure su clave de IA para auditar y traducir">' + svgIco('i-key') + ' Conectar IA ▾</button>' +
-      '<div id="apiVaultPopover" class="vault-popover" onclick="event.stopPropagation()">' +
-      '<select id="providerSelect" class="meta-input" style="padding:2px 4px;font-size:.75rem;background:#080B0F;border:1px solid #232E3E;color:var(--text-main);border-radius:3px;">' +
-      '<option value="auto">🤖 Auto-Detectar</option>' +
-      '<option value="deepseek">🐳 DeepSeek (V3 / R1)</option>' +
-      '<option value="openai">🟢 OpenAI (GPT-4o)</option>' +
-      '<option value="anthropic">🟣 Claude 3.5</option>' +
-      '<option value="groq">⚡ Groq (Llama 3.3)</option>' +
-      '<option value="gemini">🔵 Google Gemini</option>' +
-      '</select>' +
-      '<input type="password" id="secureApiKeyInput" class="api-input" placeholder="Pegar API Key..." autocomplete="off" spellcheck="false" onkeydown="if(event.key===\'Enter\') saveApiKeyClient()" style="width:140px;letter-spacing:1px;">' +
-      '<button type="button" class="btn-vault-save" onclick="saveApiKeyClient()" title="Probar y guardar">💾</button>' +
+      '<div id="apiVaultPopover" class="vault-popover vault-popover-multi" onclick="event.stopPropagation()">' +
+      addFormHtml +
       '</div>';
   }
   syncNoApiBanner();
@@ -387,8 +481,10 @@ async function saveApiKeyClient() {
   showToast('✅ Clave verificada y guardada. Ya puede auditar y traducir con IA.');
 }
 
-async function testApiKeyClient() {
-  const key = getClientApiKey();
+async function testApiKeyClient(optProvider) {
+  const vault = _readApiVault();
+  const prov = optProvider || getClientProvider();
+  const key = (optProvider && vault.keys[optProvider]) ? vault.keys[optProvider] : getClientApiKey();
   if (!key) {
     showToast('No hay clave configurada.');
     return;
@@ -400,7 +496,7 @@ async function testApiKeyClient() {
     const res = await fetch('/api/config/test-api-key', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ api_key: key, provider: getClientProvider() }),
+      body: JSON.stringify({ api_key: key, provider: prov }),
     });
     const data = await res.json();
     const ms = Math.round(performance.now() - t0);
@@ -3355,6 +3451,8 @@ window.toggleSpeechPause = toggleSpeechPause;
 window.cycleSpeechRate = cycleSpeechRate;
 window.toggleSpeechAcronymMode = toggleSpeechAcronymMode;
 window.onSpeechVoiceChange = onSpeechVoiceChange;
+window.selectActiveApiProvider = selectActiveApiProvider;
+window.removeSavedApiProvider = removeSavedApiProvider;
 
 /* ------------------------------------------------------------------ */
 /* Dictado por voz (Voz -> Texto) y Lectura inteligente (Texto -> Voz)*/
@@ -3399,10 +3497,22 @@ let _mediaRec = null;
 let _mediaChunks = [];
 let _mediaStream = null;
 
+function _getWhisperCredentials() {
+  const vault = _readApiVault();
+  const activeProv = getClientProvider();
+  if ((activeProv === 'groq' || activeProv === 'openai') && vault.keys[activeProv]) {
+    return { key: vault.keys[activeProv], provider: activeProv };
+  }
+  if (vault.keys.groq) return { key: vault.keys.groq, provider: 'groq' };
+  if (vault.keys.openai) return { key: vault.keys.openai, provider: 'openai' };
+  if (window._serverHasApiKey && (window._serverProvider === 'groq' || window._serverProvider === 'openai')) {
+    return { key: '', provider: window._serverProvider };
+  }
+  return null;
+}
+
 function _canUseWhisper() {
-  const key = getClientApiKey();
-  const prov = key ? (getClientProvider() === 'auto' ? detectProviderFromKey(key) : getClientProvider()) : '';
-  return (prov === 'groq' || prov === 'openai') || (window._serverHasApiKey && (window._serverProvider === 'groq' || window._serverProvider === 'openai'));
+  return Boolean(_getWhisperCredentials());
 }
 
 async function _startWhisperDictation(btn, rawEl) {
@@ -3438,6 +3548,7 @@ async function _startWhisperDictation(btn, rawEl) {
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
+      const wCreds = _getWhisperCredentials() || { key: getClientApiKey(), provider: getClientProvider() };
       const res = await fetch('/api/stt', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3445,8 +3556,8 @@ async function _startWhisperDictation(btn, rawEl) {
           audio_base64: dataUrl,
           mime_type: mr.mimeType || 'audio/webm',
           lang: 'es',
-          api_key: getClientApiKey(),
-          provider: getClientProvider(),
+          api_key: wCreds.key,
+          provider: wCreds.provider,
         }),
       });
       const data = await res.json();
