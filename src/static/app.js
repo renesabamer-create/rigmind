@@ -3257,7 +3257,10 @@ document.addEventListener('DOMContentLoaded', () => {
       const bd = $('box1Backdrop');
       if (bd) bd.scrollTop = rawEd.scrollTop;
     });
-    rawEd.addEventListener('click', () => syncPeerBoxFromCursor('box1'));
+    rawEd.addEventListener('click', () => {
+      syncPeerBoxFromCursor('box1');
+      if (_speechState.active && activeSyncKey) jumpSpeechToSyncKey(activeSyncKey);
+    });
     rawEd.addEventListener('keyup', () => syncPeerBoxFromCursor('box1'));
     rawEd.addEventListener('keydown', (e) => {
       if (e.ctrlKey && e.key === 'Enter') {
@@ -3273,12 +3276,16 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   const enEd = $('englishOutputBox');
   if (enEd) {
-    enEd.addEventListener('input', () => { syncBox4Backdrop(); captureActiveTabState(); });
+    enEd.addEventListener('input', () => { syncBox4Backdrop(); captureActiveTabState(); _pauseSpeechOnEdit(); });
     enEd.addEventListener('scroll', () => {
       const bd = $('box4Backdrop');
       if (bd) bd.scrollTop = enEd.scrollTop;
     });
-    enEd.addEventListener('click', () => { syncPeerBoxFromCursor('box4'); maybeShowBlankPopover(enEd, $('box4Backdrop'), false); });
+    enEd.addEventListener('click', () => {
+      syncPeerBoxFromCursor('box4');
+      maybeShowBlankPopover(enEd, $('box4Backdrop'), false);
+      if (_speechState.active && activeSyncKey) jumpSpeechToSyncKey(activeSyncKey);
+    });
     enEd.addEventListener('keyup', (e) => {
       syncPeerBoxFromCursor('box4');
       if (e.key !== 'Escape') maybeShowBlankPopover(enEd, $('box4Backdrop'), false);
@@ -3296,12 +3303,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const editor = $('polishedTextInput');
   if (editor) {
-    editor.addEventListener('input', () => { box2Dirty = true; syncBox2Backdrop(); syncBox4Backdrop(); captureActiveTabState(); });
+    editor.addEventListener('input', () => { box2Dirty = true; syncBox2Backdrop(); syncBox4Backdrop(); captureActiveTabState(); _pauseSpeechOnEdit(); });
     editor.addEventListener('scroll', () => {
       const bd = $('box2Backdrop');
       if (bd) bd.scrollTop = editor.scrollTop;
     });
-    editor.addEventListener('click', () => { syncPeerBoxFromCursor('box2'); maybeShowBlankPopover(editor, $('box2Backdrop'), false); });
+    editor.addEventListener('click', () => {
+      syncPeerBoxFromCursor('box2');
+      maybeShowBlankPopover(editor, $('box2Backdrop'), false);
+      if (_speechState.active && activeSyncKey) jumpSpeechToSyncKey(activeSyncKey);
+    });
     editor.addEventListener('keyup', (e) => {
       syncPeerBoxFromCursor('box2');
       if (e.key !== 'Escape') maybeShowBlankPopover(editor, $('box2Backdrop'), false);
@@ -3451,6 +3462,8 @@ window.toggleSpeechPause = toggleSpeechPause;
 window.cycleSpeechRate = cycleSpeechRate;
 window.toggleSpeechAcronymMode = toggleSpeechAcronymMode;
 window.onSpeechVoiceChange = onSpeechVoiceChange;
+window.stepSpeechBlock = stepSpeechBlock;
+window.toggleSpeechScope = toggleSpeechScope;
 window.selectActiveApiProvider = selectActiveApiProvider;
 window.removeSavedApiProvider = removeSavedApiProvider;
 
@@ -3775,11 +3788,13 @@ function expandOilfieldForSpeech(text, lang, acronymMode) {
 const _speechState = {
   active: false,
   paused: false,
+  autoPausedByEdit: false,
   lang: 'es',
   boxKey: 'box2',
   blocks: [],
   idx: 0,
   rate: 1.0,
+  scope: 'all', // 'all' | 'single'
   acronymMode: 'interpret', // 'interpret' | 'spell'
   runToken: 0,
 };
@@ -3871,12 +3886,15 @@ function _updateSpeechBarUi() {
   }
   bar.style.display = 'flex';
   const blk = _speechState.blocks[_speechState.idx];
-  const label = (blk && blk.timeKey) ? blk.timeKey : ('Bloque ' + (_speechState.idx + 1) + '/' + _speechState.blocks.length);
+  const progress = (_speechState.idx + 1) + '/' + _speechState.blocks.length;
+  const label = (blk && blk.timeKey) ? (progress + ' · ' + blk.timeKey) : ('Bloque ' + progress);
   const st = $('speechStatusText');
   if (st) {
-    st.innerHTML = svgIco('i-volume') + ' ' + (_speechState.lang === 'en' ? 'EN' : 'ES') + ' · ' + _escapeHtml(label) +
-      (_speechState.paused ? ' (Pausa)' : '');
+    const pauseNote = _speechState.autoPausedByEdit ? ' (Pausa al editar)' : (_speechState.paused ? ' (Pausa)' : '');
+    st.innerHTML = svgIco('i-volume') + ' ' + (_speechState.lang === 'en' ? 'EN' : 'ES') + ' · ' + _escapeHtml(label) + pauseNote;
   }
+  const btnScope = $('btnSpeechScope');
+  if (btnScope) btnScope.innerText = _speechState.scope === 'single' ? '1 Párrafo' : 'Todo';
   const btnMode = $('btnSpeechAcronymMode');
   if (btnMode) btnMode.innerText = 'Siglas: ' + (_speechState.acronymMode === 'interpret' ? 'Interpretar' : 'Deletrear');
   const btnRate = $('btnSpeechRate');
@@ -3929,6 +3947,10 @@ function _speakBlockBrowser(blk, spoken, token) {
   };
   utt.onend = () => {
     if (token !== _speechState.runToken || !_speechState.active) return;
+    if (_speechState.scope === 'single') {
+      stopSpeech();
+      return;
+    }
     _speechState.idx++;
     _speakCurrentBlock(token);
   };
@@ -3985,6 +4007,10 @@ async function _speakCurrentBlock(token) {
       URL.revokeObjectURL(url);
       if (_currentAudioEl === audio) _currentAudioEl = null;
       if (token !== _speechState.runToken || !_speechState.active) return;
+      if (_speechState.scope === 'single') {
+        stopSpeech();
+        return;
+      }
       _speechState.idx++;
       _speakCurrentBlock(token);
     };
@@ -4031,16 +4057,89 @@ function speakFromEditor(boxKey) {
   _speakCurrentBlock(_speechState.runToken);
 }
 
+function _refreshSpeechBlocksKeepingKey(preferredKey) {
+  const el = _speechState.boxKey === 'box4' ? $('englishOutputBox') : $('polishedTextInput');
+  if (!el) return;
+  const parsed = _computeEditorBlocks(el.value || '');
+  const blocks = parsed.blocks.filter((b) => b.text && b.text.trim());
+  if (!blocks.length) return;
+  _speechState.blocks = blocks;
+  if (preferredKey) {
+    const i = blocks.findIndex((b) => b.key === preferredKey);
+    if (i !== -1) _speechState.idx = i;
+  }
+  if (_speechState.idx >= blocks.length) _speechState.idx = Math.max(0, blocks.length - 1);
+}
+
+function jumpSpeechToSyncKey(targetKey) {
+  if (!_speechState.active || !targetKey) return;
+  const curBlk = _speechState.blocks[_speechState.idx];
+  if (curBlk && curBlk.key === targetKey && !_speechState.paused) return;
+  _refreshSpeechBlocksKeepingKey(targetKey);
+  const foundIdx = _speechState.blocks.findIndex((b) => b.key === targetKey);
+  if (foundIdx === -1) return;
+  _stopCurrentAudio();
+  _speechState.paused = false;
+  _speechState.autoPausedByEdit = false;
+  _speechState.idx = foundIdx;
+  _speechState.runToken++;
+  _speakCurrentBlock(_speechState.runToken);
+}
+
+function stepSpeechBlock(delta) {
+  if (!_speechState.active || !_speechState.blocks.length) return;
+  const nextIdx = Math.max(0, Math.min(_speechState.blocks.length - 1, _speechState.idx + delta));
+  if (nextIdx === _speechState.idx && !_speechState.paused) return;
+  _stopCurrentAudio();
+  _speechState.paused = false;
+  _speechState.autoPausedByEdit = false;
+  _speechState.idx = nextIdx;
+  _speechState.runToken++;
+  _speakCurrentBlock(_speechState.runToken);
+}
+
+function toggleSpeechScope() {
+  _speechState.scope = _speechState.scope === 'all' ? 'single' : 'all';
+  _updateSpeechBarUi();
+}
+
+function _pauseSpeechOnEdit() {
+  if (!_speechState.active || _speechState.paused) return;
+  _speechState.autoPausedByEdit = true;
+  if (_currentAudioEl) {
+    try { _currentAudioEl.pause(); } catch (e) {}
+    _speechState.paused = true;
+    _updateSpeechBarUi();
+    return;
+  }
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.pause(); } catch (e) {}
+    _speechState.paused = true;
+    _updateSpeechBarUi();
+  }
+}
+
 function stopSpeech() {
   _speechState.runToken++;
   _speechState.active = false;
   _speechState.paused = false;
+  _speechState.autoPausedByEdit = false;
   _stopCurrentAudio();
   _updateSpeechBarUi();
 }
 
 function toggleSpeechPause() {
   if (!_speechState.active) return;
+  if (_speechState.paused && _speechState.autoPausedByEdit) {
+    const curBlk = _speechState.blocks[_speechState.idx];
+    _refreshSpeechBlocksKeepingKey(curBlk && curBlk.key);
+    _stopCurrentAudio();
+    _speechState.paused = false;
+    _speechState.autoPausedByEdit = false;
+    _speechState.runToken++;
+    _speakCurrentBlock(_speechState.runToken);
+    return;
+  }
   if (_currentAudioEl) {
     if (_speechState.paused) {
       _currentAudioEl.play().catch(() => {});

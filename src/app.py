@@ -516,7 +516,7 @@ async def index():
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=30">
+    <link rel="stylesheet" href="/static/app.css?v=31">
 </head>
 <body>
     <svg class="svg-sprite" style="display:none;" aria-hidden="true">
@@ -552,6 +552,8 @@ async def index():
         <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></symbol>
         <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
         <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+        <symbol id="i-skip-back" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></symbol>
+        <symbol id="i-skip-fwd" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></symbol>
     </svg>
 
     <!-- TOP TELEMETRY BAR (STICKY ULTRA-COMPACT) -->
@@ -889,16 +891,19 @@ async def index():
         <span id="speechStatusText" class="speech-status-text"><svg class="ui-ico"><use href="#i-volume"/></svg> Leyendo...</span>
         <div class="speech-controls">
             <select id="speechVoiceSelect" class="meta-input speech-voice-select" onchange="onSpeechVoiceChange()" title="Elegir voz neuronal o navegador offline"></select>
+            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechScope" onclick="toggleSpeechScope()" title="Leer todo el reporte continuo o detenerse al terminar este párrafo">Todo</button>
             <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechAcronymMode" onclick="toggleSpeechAcronymMode()" title="Alternar entre interpretar significado de siglas o deletrearlas">Siglas: Interpretar</button>
             <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechRate" onclick="cycleSpeechRate()" title="Cambiar velocidad de lectura">1.0×</button>
+            <button type="button" class="btn btn-ghost btn-compact" onclick="stepSpeechBlock(-1)" title="Párrafo anterior"><svg class="ui-ico"><use href="#i-skip-back"/></svg></button>
             <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechPause" onclick="toggleSpeechPause()" title="Pausar o reanudar"><svg class="ui-ico"><use href="#i-pause"/></svg></button>
+            <button type="button" class="btn btn-ghost btn-compact" onclick="stepSpeechBlock(1)" title="Siguiente párrafo"><svg class="ui-ico"><use href="#i-skip-fwd"/></svg></button>
             <button type="button" class="btn btn-ghost btn-compact" style="color:#F87171;" onclick="stopSpeech()" title="Detener lectura (Esc)"><svg class="ui-ico"><use href="#i-square"/></svg></button>
         </div>
     </div>
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=30"></script>
+    <script src="/static/app.js?v=31"></script>
 </body>
 </html>"""
     return HTMLResponse(
