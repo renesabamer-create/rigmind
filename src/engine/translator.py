@@ -505,7 +505,7 @@ def normalize_dates_and_times_en(text: str) -> str:
 def _space_event_paragraphs_en(text: str) -> str:
     """Inserta una línea en blanco entre bloques horarios consecutivos en la salida inglesa."""
     lines = (text or "").replace("\r\n", "\n").split("\n")
-    time_start = re.compile(r"^\s*\d{1,2}:\d{2}\b")
+    time_start = re.compile(r"^\s*(?:[-*•]\s*|\*\*)?(?:\d{1,2}:\d{2}|\d{4}\s*(?:-|to|–)\s*\d{4})\b")
     out: List[str] = []
     for line in lines:
         if time_start.match(line) and out and out[-1].strip():

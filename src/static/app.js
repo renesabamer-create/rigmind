@@ -1303,9 +1303,9 @@ async function retranslateActiveParagraph() {
       if (targetEnBlk) {
         const lines = parsedEn.lines.slice();
         lines.splice(targetEnBlk.startLine, targetEnBlk.endLine - targetEnBlk.startLine + 1, ...newEnPara.split('\n'));
-        outEl.value = lines.join('\n');
+        outEl.value = _spaceEventParagraphsClient(lines.join('\n'));
       } else {
-        outEl.value = curEn + '\n\n' + newEnPara;
+        outEl.value = _spaceEventParagraphsClient(curEn + '\n\n' + newEnPara);
       }
     }
 
@@ -2309,6 +2309,19 @@ async function verifyEnglishBox() {
   }
 }
 
+function _spaceEventParagraphsClient(text) {
+  const lines = (text || '').replace(/\r\n/g, '\n').split('\n');
+  const timeRx = /^\s*(?:[-*•]\s*|\*\*)?(?:\d{1,2}:\d{2}|\d{4}\s*(?:-|to|–)\s*\d{4})\b/;
+  const out = [];
+  lines.forEach((line) => {
+    if (timeRx.test(line) && out.length && out[out.length - 1].trim()) {
+      out.push('');
+    }
+    out.push(line);
+  });
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function _parseTimedLines(txt) {
   const rx = /^\s*(\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?)\s*[:;\-]?\s*(.+)$/;
   const rows = [];
@@ -2357,7 +2370,7 @@ async function retranslateAlignedRow(timeKey, esBody, btn) {
       return r.time + ': ' + r.body;
     });
     if (!updated && newEnLine) newLines.push(newEnLine);
-    outEl.value = newLines.join('\n');
+    outEl.value = newLines.join('\n\n');
     translatedSpanishSnapshot[timeKey] = esBody;
     syncBox4Backdrop();
     renderAlignedTable();

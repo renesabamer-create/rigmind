@@ -903,7 +903,7 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=31"></script>
+    <script src="/static/app.js?v=32"></script>
 </body>
 </html>"""
     return HTMLResponse(
