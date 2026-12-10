@@ -1,5 +1,8 @@
 import os
 import json
+import base64
+import uuid
+import urllib.request
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -9,7 +12,7 @@ from typing import Optional
 from src.engine.auditor import PROFILES_FILE, load_well_profile, run_audit
 from src.engine.disciplines import list_selectable_disciplines
 from src.engine.translator import audit_translation_qaqc, translate_to_iadc_english
-from src.engine.llm_network import test_ai_provider_connection, detect_provider
+from src.engine.llm_network import test_ai_provider_connection, detect_provider, get_ssl_context
 from src.engine.learning_memory import delete_from_memory, load_memory, save_to_memory
 from src.engine import store
 from src.engine.export import build_docx, build_xlsx
@@ -117,6 +120,19 @@ class VerifyTranslationRequest(BaseModel):
     english_text: str
     spanish_text: str
 
+class TTSRequest(BaseModel):
+    text: str
+    lang: Optional[str] = "es"
+    voice: Optional[str] = ""
+    rate: Optional[float] = 1.0
+
+class STTRequest(BaseModel):
+    audio_base64: str
+    mime_type: Optional[str] = "audio/webm"
+    lang: Optional[str] = "es"
+    api_key: Optional[str] = None
+    provider: Optional[str] = "auto"
+
 class SaveMemoryRequest(BaseModel):
     category: str
     operation: str
@@ -157,6 +173,85 @@ def _server_key_provider() -> Optional[str]:
 async def get_api_key_status():
     k = server_api_key()
     return {"has_key": bool(k), "provider": _server_key_provider() if k else None}
+
+
+_TTS_VOICES = {
+    "es": {"es-CO-GonzaloNeural", "es-CO-SalomeNeural", "es-MX-JorgeNeural", "es-ES-AlvaroNeural"},
+    "en": {"en-US-GuyNeural", "en-US-AriaNeural", "en-US-JennyNeural", "en-GB-RyanNeural"},
+}
+
+
+@app.post("/api/tts")
+async def synthesize_speech(req: TTSRequest):
+    txt = (req.text or "").strip()[:3500]
+    if not txt:
+        return JSONResponse(status_code=400, content={"error": "Texto vacío"})
+    lang = "en" if (req.lang or "").lower().startswith("en") else "es"
+    allowed = _TTS_VOICES[lang]
+    default_voice = "en-US-GuyNeural" if lang == "en" else "es-CO-GonzaloNeural"
+    voice = req.voice if req.voice in allowed else default_voice
+    rate_val = max(0.7, min(1.4, float(req.rate or 1.0)))
+    pct = int(round((rate_val - 1.0) * 100))
+    rate_str = f"{pct:+d}%"
+    try:
+        import edge_tts
+        communicate = edge_tts.Communicate(txt, voice=voice, rate=rate_str)
+        audio_chunks = []
+        async for chunk in communicate.stream():
+            if chunk.get("type") == "audio" and chunk.get("data"):
+                audio_chunks.append(chunk["data"])
+        audio_bytes = b"".join(audio_chunks)
+        if not audio_bytes:
+            raise RuntimeError("Sin audio devuelto por edge-tts")
+        return Response(content=audio_bytes, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+    except Exception as e:
+        return JSONResponse(status_code=503, content={"fallback": "browser", "error": str(e)})
+
+
+@app.post("/api/stt")
+async def transcribe_speech(req: STTRequest):
+    raw_key = (req.api_key or "").strip() or (server_api_key() or "")
+    if not raw_key:
+        return JSONResponse(status_code=503, content={"fallback": "browser", "error": "Sin clave API"})
+    prov = detect_provider(raw_key, requested=req.provider or "auto")
+    if prov not in ("groq", "openai"):
+        return JSONResponse(status_code=503, content={"fallback": "browser", "error": "Whisper disponible con Groq u OpenAI"})
+    try:
+        b64 = req.audio_base64.split(",", 1)[-1]
+        audio_bytes = base64.b64decode(b64)
+        ext = "ogg" if "ogg" in (req.mime_type or "") else ("mp4" if "mp4" in (req.mime_type or "") else "webm")
+        model = "whisper-large-v3-turbo" if prov == "groq" else "whisper-1"
+        url = (
+            "https://api.groq.com/openai/v1/audio/transcriptions"
+            if prov == "groq"
+            else "https://api.openai.com/v1/audio/transcriptions"
+        )
+        boundary = f"----RigMindBoundary{uuid.uuid4().hex}"
+        parts = [
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n".encode(),
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{(req.lang or 'es')[:2]}\r\n".encode(),
+            (
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"dictado.{ext}\"\r\n"
+                f"Content-Type: {req.mime_type or 'audio/webm'}\r\n\r\n"
+            ).encode(),
+            audio_bytes,
+            f"\r\n--{boundary}--\r\n".encode(),
+        ]
+        body = b"".join(parts)
+        http_req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Authorization": f"Bearer {raw_key}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "User-Agent": "RigMind/2.0",
+            },
+        )
+        with urllib.request.urlopen(http_req, context=get_ssl_context(), timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return {"text": data.get("text", ""), "engine": f"Whisper ({prov})"}
+    except Exception as e:
+        return JSONResponse(status_code=503, content={"fallback": "browser", "error": str(e)})
 
 
 @app.post("/api/config/test-server-key")
@@ -421,7 +516,7 @@ async def index():
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=28">
+    <link rel="stylesheet" href="/static/app.css?v=29">
 </head>
 <body>
     <svg class="svg-sprite" style="display:none;" aria-hidden="true">
@@ -793,6 +888,7 @@ async def index():
     <div id="speechPlayerBar" class="speech-player-bar" style="display:none;" role="region" aria-label="Reproductor de lectura en voz alta">
         <span id="speechStatusText" class="speech-status-text"><svg class="ui-ico"><use href="#i-volume"/></svg> Leyendo...</span>
         <div class="speech-controls">
+            <select id="speechVoiceSelect" class="meta-input speech-voice-select" onchange="onSpeechVoiceChange()" title="Elegir voz neuronal o navegador offline"></select>
             <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechAcronymMode" onclick="toggleSpeechAcronymMode()" title="Alternar entre interpretar significado de siglas o deletrearlas">Siglas: Interpretar</button>
             <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechRate" onclick="cycleSpeechRate()" title="Cambiar velocidad de lectura">1.0×</button>
             <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechPause" onclick="toggleSpeechPause()" title="Pausar o reanudar"><svg class="ui-ico"><use href="#i-pause"/></svg></button>
@@ -802,7 +898,7 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=28"></script>
+    <script src="/static/app.js?v=29"></script>
 </body>
 </html>"""
     return HTMLResponse(

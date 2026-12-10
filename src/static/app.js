@@ -438,6 +438,7 @@ async function syncApiStatusFromServer() {
     const d = await res.json();
     if (d.has_key) {
       window._serverHasApiKey = true;
+      window._serverProvider = d.provider || '';
       syncNoApiBanner();
       const prov = d.provider || 'ia';
       const label = PROVIDER_LABEL[prov] || prov.toUpperCase();
@@ -3353,6 +3354,7 @@ window.stopSpeech = stopSpeech;
 window.toggleSpeechPause = toggleSpeechPause;
 window.cycleSpeechRate = cycleSpeechRate;
 window.toggleSpeechAcronymMode = toggleSpeechAcronymMode;
+window.onSpeechVoiceChange = onSpeechVoiceChange;
 
 /* ------------------------------------------------------------------ */
 /* Dictado por voz (Voz -> Texto) y Lectura inteligente (Texto -> Voz)*/
@@ -3393,16 +3395,102 @@ function _insertAtCaret(textareaEl, insertText) {
   textareaEl.setSelectionRange(nextPos, nextPos);
 }
 
+let _mediaRec = null;
+let _mediaChunks = [];
+let _mediaStream = null;
+
+function _canUseWhisper() {
+  const key = getClientApiKey();
+  const prov = key ? (getClientProvider() === 'auto' ? detectProviderFromKey(key) : getClientProvider()) : '';
+  return (prov === 'groq' || prov === 'openai') || (window._serverHasApiKey && (window._serverProvider === 'groq' || window._serverProvider === 'openai'));
+}
+
+async function _startWhisperDictation(btn, rawEl) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  _mediaStream = stream;
+  _mediaChunks = [];
+  const mime = MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+  const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  _mediaRec = mr;
+  _isDictating = true;
+  if (btn) {
+    btn.classList.add('btn-dictate-active');
+    btn.innerHTML = svgIco('i-mic') + ' Grabando (Whisper)...';
+  }
+  showToast('🎙️ Grabando para Whisper. Pulse Dictar de nuevo para transcribir.', 'info');
+  mr.ondataavailable = (e) => { if (e.data && e.data.size > 0) _mediaChunks.push(e.data); };
+  mr.onstop = async () => {
+    _isDictating = false;
+    if (_mediaStream) {
+      _mediaStream.getTracks().forEach((t) => t.stop());
+      _mediaStream = null;
+    }
+    if (btn) {
+      btn.classList.remove('btn-dictate-active');
+      btn.innerHTML = svgIco('i-mic') + ' Transcribiendo...';
+      btn.disabled = true;
+    }
+    try {
+      const blob = new Blob(_mediaChunks, { type: mr.mimeType || 'audio/webm' });
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const res = await fetch('/api/stt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audio_base64: dataUrl,
+          mime_type: mr.mimeType || 'audio/webm',
+          lang: 'es',
+          api_key: getClientApiKey(),
+          provider: getClientProvider(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo transcribir');
+      const clean = normalizeSpokenOilfieldSpanish(data.text || '');
+      if (clean && rawEl) {
+        _insertAtCaret(rawEl, clean);
+        syncBox1Backdrop();
+        captureActiveTabState();
+        showToast('✓ Transcripción lista (' + (data.engine || 'Whisper') + ').', 'success');
+      }
+    } catch (err) {
+      showToast('Error Whisper: ' + err.message, 'warning');
+    } finally {
+      _mediaRec = null;
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = svgIco('i-mic') + ' Dictar';
+      }
+    }
+  };
+  mr.start();
+}
+
 function toggleDictation() {
   const btn = $('btnDictateRaw');
   const rawEl = $('rawTextInput');
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    showToast('El dictado por voz requiere Chrome, Edge o Safari sobre HTTPS.', 'warning');
+  if (_isDictating && _mediaRec) {
+    try { _mediaRec.stop(); } catch (e) {}
     return;
   }
   if (_isDictating && _speechRec) {
     try { _speechRec.stop(); } catch (e) {}
+    return;
+  }
+  if (_canUseWhisper() && navigator.mediaDevices && navigator.mediaDevices.getUserMedia && typeof MediaRecorder !== 'undefined') {
+    _startWhisperDictation(btn, rawEl).catch((e) => {
+      showToast('No se pudo usar micrófono: ' + e.message, 'warning');
+    });
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    showToast('El dictado por voz requiere Chrome, Edge o Safari sobre HTTPS.', 'warning');
     return;
   }
   const rec = new SR();
@@ -3585,12 +3673,82 @@ const _speechState = {
   runToken: 0,
 };
 
+const NEURAL_VOICES = {
+  es: [
+    { id: 'es-CO-GonzaloNeural', label: 'Gonzalo (CO · Neural)' },
+    { id: 'es-CO-SalomeNeural', label: 'Salomé (CO · Neural)' },
+    { id: 'es-MX-JorgeNeural', label: 'Jorge (MX · Neural)' },
+    { id: 'es-ES-AlvaroNeural', label: 'Álvaro (ES · Neural)' },
+    { id: 'browser', label: 'Navegador (Offline)' },
+  ],
+  en: [
+    { id: 'en-US-GuyNeural', label: 'Guy (US · Neural)' },
+    { id: 'en-US-AriaNeural', label: 'Aria (US · Neural)' },
+    { id: 'en-US-JennyNeural', label: 'Jenny (US · Neural)' },
+    { id: 'en-GB-RyanNeural', label: 'Ryan (UK · Neural)' },
+    { id: 'browser', label: 'Browser (Offline)' },
+  ],
+};
+
+function _getSavedVoice(lang) {
+  try { return localStorage.getItem('rigmind_voice_' + lang) || NEURAL_VOICES[lang][0].id; } catch (e) { return NEURAL_VOICES[lang][0].id; }
+}
+
+function _populateVoiceSelect(lang) {
+  const sel = $('speechVoiceSelect');
+  if (!sel) return;
+  const list = NEURAL_VOICES[lang] || NEURAL_VOICES.es;
+  const saved = _getSavedVoice(lang);
+  sel.innerHTML = list.map((v) => '<option value="' + v.id + '"' + (v.id === saved ? ' selected' : '') + '>' + v.label + '</option>').join('');
+}
+
+function onSpeechVoiceChange() {
+  const sel = $('speechVoiceSelect');
+  if (!sel) return;
+  try { localStorage.setItem('rigmind_voice_' + _speechState.lang, sel.value); } catch (e) {}
+  _speechAudioCache.clear();
+  if (_speechState.active) {
+    _stopCurrentAudio();
+    _speechState.paused = false;
+    _speechState.runToken++;
+    _speakCurrentBlock(_speechState.runToken);
+  }
+}
+
+let _currentAudioEl = null;
+const _speechAudioCache = new Map();
+
+function _stopCurrentAudio() {
+  if (_currentAudioEl) {
+    try {
+      _currentAudioEl.pause();
+      if (_currentAudioEl.src && _currentAudioEl.src.startsWith('blob:')) {
+        URL.revokeObjectURL(_currentAudioEl.src);
+      }
+    } catch (e) {}
+    _currentAudioEl = null;
+  }
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+  }
+}
+
 function _pickSpeechVoice(lang) {
   const voices = (window.speechSynthesis && window.speechSynthesis.getVoices()) || [];
   const prefix = lang === 'en' ? 'en' : 'es';
-  return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix + '-')) ||
-         voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix)) ||
-         null;
+  const scored = voices
+    .filter((v) => v.lang && v.lang.toLowerCase().startsWith(prefix))
+    .map((v) => {
+      let score = 0;
+      const n = (v.name || '').toLowerCase();
+      const l = (v.lang || '').toLowerCase();
+      if (n.includes('natural') || n.includes('neural') || n.includes('online')) score += 100;
+      if (n.includes('google')) score += 50;
+      if (l === 'es-co' || l === 'es-419' || l === 'en-us') score += 20;
+      return { v, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  return scored.length ? scored[0].v : null;
 }
 
 function _updateSpeechBarUi() {
@@ -3616,20 +3774,37 @@ function _updateSpeechBarUi() {
   if (btnPause) btnPause.innerHTML = svgIco(_speechState.paused ? 'i-play' : 'i-pause');
 }
 
-function _speakCurrentBlock(token) {
-  if (!_speechState.active || token !== _speechState.runToken) return;
-  if (_speechState.idx >= _speechState.blocks.length) {
+function _syncHighlightForSpeechBlock(blk) {
+  if (!blk || !blk.key) return;
+  activeSyncKey = blk.key;
+  syncBox1Backdrop();
+  syncBox2Backdrop();
+  syncBox4Backdrop();
+  _scrollEditorToBlock($('rawTextInput'), $('box1Backdrop'), activeSyncKey);
+  _scrollEditorToBlock($('polishedTextInput'), $('box2Backdrop'), activeSyncKey);
+  _scrollEditorToBlock($('englishOutputBox'), $('box4Backdrop'), activeSyncKey);
+}
+
+async function _fetchNeuralTtsBlob(spoken, lang, voice, rate) {
+  const cacheKey = lang + '|' + voice + '|' + rate + '|' + spoken;
+  if (_speechAudioCache.has(cacheKey)) return _speechAudioCache.get(cacheKey);
+  const res = await fetch('/api/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: spoken, lang, voice, rate }),
+  });
+  if (!res.ok) throw new Error('TTS fallback');
+  const blob = await res.blob();
+  if (_speechAudioCache.size > 20) _speechAudioCache.clear();
+  _speechAudioCache.set(cacheKey, blob);
+  return blob;
+}
+
+function _speakBlockBrowser(blk, spoken, token) {
+  if (!('speechSynthesis' in window)) {
     stopSpeech();
     return;
   }
-  const blk = _speechState.blocks[_speechState.idx];
-  const spoken = expandOilfieldForSpeech(blk.text, _speechState.lang, _speechState.acronymMode);
-  if (!spoken) {
-    _speechState.idx++;
-    _speakCurrentBlock(token);
-    return;
-  }
-
   const utt = new SpeechSynthesisUtterance(spoken);
   utt.lang = _speechState.lang === 'en' ? 'en-US' : 'es-CO';
   utt.rate = _speechState.rate;
@@ -3638,15 +3813,7 @@ function _speakCurrentBlock(token) {
 
   utt.onstart = () => {
     if (token !== _speechState.runToken) return;
-    if (blk.key) {
-      activeSyncKey = blk.key;
-      syncBox1Backdrop();
-      syncBox2Backdrop();
-      syncBox4Backdrop();
-      _scrollEditorToBlock($('rawTextInput'), $('box1Backdrop'), activeSyncKey);
-      _scrollEditorToBlock($('polishedTextInput'), $('box2Backdrop'), activeSyncKey);
-      _scrollEditorToBlock($('englishOutputBox'), $('box4Backdrop'), activeSyncKey);
-    }
+    _syncHighlightForSpeechBlock(blk);
     _updateSpeechBarUi();
   };
   utt.onend = () => {
@@ -3662,11 +3829,68 @@ function _speakCurrentBlock(token) {
   window.speechSynthesis.speak(utt);
 }
 
-function speakFromEditor(boxKey) {
-  if (!('speechSynthesis' in window)) {
-    showToast('Tu navegador no soporta lectura en voz alta.', 'warning');
+async function _speakCurrentBlock(token) {
+  if (!_speechState.active || token !== _speechState.runToken) return;
+  if (_speechState.idx >= _speechState.blocks.length) {
+    stopSpeech();
     return;
   }
+  const blk = _speechState.blocks[_speechState.idx];
+  const spoken = expandOilfieldForSpeech(blk.text, _speechState.lang, _speechState.acronymMode);
+  if (!spoken) {
+    _speechState.idx++;
+    _speakCurrentBlock(token);
+    return;
+  }
+
+  const sel = $('speechVoiceSelect');
+  const voiceId = (sel && sel.value) || _getSavedVoice(_speechState.lang);
+  if (voiceId === 'browser') {
+    _speakBlockBrowser(blk, spoken, token);
+    return;
+  }
+
+  _updateSpeechBarUi();
+  try {
+    const blob = await _fetchNeuralTtsBlob(spoken, _speechState.lang, voiceId, _speechState.rate);
+    if (token !== _speechState.runToken || !_speechState.active) return;
+
+    // Prefetch next block in background for gapless playback
+    const nextBlk = _speechState.blocks[_speechState.idx + 1];
+    if (nextBlk) {
+      const nextSpoken = expandOilfieldForSpeech(nextBlk.text, _speechState.lang, _speechState.acronymMode);
+      if (nextSpoken) _fetchNeuralTtsBlob(nextSpoken, _speechState.lang, voiceId, _speechState.rate).catch(() => {});
+    }
+
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    _currentAudioEl = audio;
+    audio.onplay = () => {
+      if (token !== _speechState.runToken) return;
+      _syncHighlightForSpeechBlock(blk);
+      _updateSpeechBarUi();
+    };
+    audio.onended = () => {
+      URL.revokeObjectURL(url);
+      if (_currentAudioEl === audio) _currentAudioEl = null;
+      if (token !== _speechState.runToken || !_speechState.active) return;
+      _speechState.idx++;
+      _speakCurrentBlock(token);
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(url);
+      if (_currentAudioEl === audio) _currentAudioEl = null;
+      if (token !== _speechState.runToken) return;
+      _speakBlockBrowser(blk, spoken, token);
+    };
+    await audio.play();
+  } catch (e) {
+    if (token !== _speechState.runToken || !_speechState.active) return;
+    _speakBlockBrowser(blk, spoken, token);
+  }
+}
+
+function speakFromEditor(boxKey) {
   const el = boxKey === 'box4' ? $('englishOutputBox') : $('polishedTextInput');
   const txt = (el && el.value || '').trim();
   if (!txt) {
@@ -3684,7 +3908,7 @@ function speakFromEditor(boxKey) {
     if (foundIdx !== -1) startIdx = foundIdx;
   }
 
-  window.speechSynthesis.cancel();
+  _stopCurrentAudio();
   _speechState.runToken++;
   _speechState.active = true;
   _speechState.paused = false;
@@ -3692,6 +3916,7 @@ function speakFromEditor(boxKey) {
   _speechState.boxKey = boxKey;
   _speechState.blocks = blocks;
   _speechState.idx = startIdx;
+  _populateVoiceSelect(_speechState.lang);
   _speakCurrentBlock(_speechState.runToken);
 }
 
@@ -3699,14 +3924,24 @@ function stopSpeech() {
   _speechState.runToken++;
   _speechState.active = false;
   _speechState.paused = false;
-  if ('speechSynthesis' in window) {
-    try { window.speechSynthesis.cancel(); } catch (e) {}
-  }
+  _stopCurrentAudio();
   _updateSpeechBarUi();
 }
 
 function toggleSpeechPause() {
-  if (!_speechState.active || !('speechSynthesis' in window)) return;
+  if (!_speechState.active) return;
+  if (_currentAudioEl) {
+    if (_speechState.paused) {
+      _currentAudioEl.play().catch(() => {});
+      _speechState.paused = false;
+    } else {
+      _currentAudioEl.pause();
+      _speechState.paused = true;
+    }
+    _updateSpeechBarUi();
+    return;
+  }
+  if (!('speechSynthesis' in window)) return;
   if (_speechState.paused) {
     window.speechSynthesis.resume();
     _speechState.paused = false;
@@ -3722,7 +3957,7 @@ function cycleSpeechRate() {
   const next = rates[(rates.indexOf(_speechState.rate) + 1) % rates.length];
   _speechState.rate = next;
   if (_speechState.active) {
-    window.speechSynthesis.cancel();
+    _stopCurrentAudio();
     _speechState.paused = false;
     _speechState.runToken++;
     _speakCurrentBlock(_speechState.runToken);
@@ -3734,7 +3969,7 @@ function cycleSpeechRate() {
 function toggleSpeechAcronymMode() {
   _speechState.acronymMode = _speechState.acronymMode === 'interpret' ? 'spell' : 'interpret';
   if (_speechState.active) {
-    window.speechSynthesis.cancel();
+    _stopCurrentAudio();
     _speechState.paused = false;
     _speechState.runToken++;
     _speakCurrentBlock(_speechState.runToken);

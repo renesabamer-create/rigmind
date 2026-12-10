@@ -2044,6 +2044,12 @@
             display: flex;
             align-items: center;
             gap: 5px;
+            flex-wrap: wrap;
+        }
+        .speech-voice-select {
+            padding: 3px 6px;
+            font-size: 0.72rem;
+            max-width: 155px;
         }
         @media (max-width: 768px) {
             .speech-player-bar {
