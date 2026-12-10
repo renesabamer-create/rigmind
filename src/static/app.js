@@ -3549,6 +3549,41 @@ window.toggleSpeechAcronymMode = toggleSpeechAcronymMode;
 window.onSpeechVoiceChange = onSpeechVoiceChange;
 window.stepSpeechBlock = stepSpeechBlock;
 window.toggleSpeechScope = toggleSpeechScope;
+window.installPwaApp = installPwaApp;
+
+/* ------------------------------------------------------------------ */
+/* PWA Service Worker + Instalación                                    */
+/* ------------------------------------------------------------------ */
+let _deferredPwaPrompt = null;
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  _deferredPwaPrompt = e;
+  const btn = $('btnInstallPwa');
+  if (btn) btn.style.display = 'inline-flex';
+});
+
+window.addEventListener('appinstalled', () => {
+  _deferredPwaPrompt = null;
+  const btn = $('btnInstallPwa');
+  if (btn) btn.style.display = 'none';
+  showToast('✅ RigMind instalada como aplicación.', 'success');
+});
+
+async function installPwaApp() {
+  if (!_deferredPwaPrompt) return;
+  _deferredPwaPrompt.prompt();
+  try { await _deferredPwaPrompt.userChoice; } catch (e) {}
+  _deferredPwaPrompt = null;
+  const btn = $('btnInstallPwa');
+  if (btn) btn.style.display = 'none';
+}
 window.selectActiveApiProvider = selectActiveApiProvider;
 window.removeSavedApiProvider = removeSavedApiProvider;
 

@@ -21,6 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APP_VERSION = "0.02.00"
 
 
 def _key_paths():
@@ -506,6 +507,92 @@ DÍA: 4 de 8
 22:30 - 24:00: WOC (1.5/10 h), avance 15%."""
     return {"sample_text": sample_text}
 
+@app.get("/manifest.webmanifest")
+async def pwa_manifest():
+    manifest = {
+        "name": "RigMind — Reportes de Pozo IADC",
+        "short_name": "RigMind",
+        "description": "Auditoría técnica de operaciones de pozo y traducción IADC/SPE.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "any",
+        "background_color": "#0B0F14",
+        "theme_color": "#0B0F14",
+        "icons": [
+            {
+                "src": "/static/favicon.svg?v=8",
+                "sizes": "any",
+                "type": "image/svg+xml",
+                "purpose": "any maskable",
+            }
+        ],
+    }
+    return JSONResponse(
+        content=manifest,
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+@app.get("/sw.js")
+async def pwa_service_worker():
+    sw_js = f"""const CACHE_NAME = 'rigmind-v{APP_VERSION}';
+const SHELL_ASSETS = [
+  '/',
+  '/static/app.css?v={APP_VERSION}',
+  '/static/app.js?v={APP_VERSION}',
+  '/static/favicon.svg?v=8'
+];
+
+self.addEventListener('install', (event) => {{
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => {{}})
+  );
+}});
+
+self.addEventListener('activate', (event) => {{
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+}});
+
+self.addEventListener('fetch', (event) => {{
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.pathname.startsWith('/api/')) return;
+
+  if (req.mode === 'navigate' || url.pathname === '/') {{
+    event.respondWith(
+      fetch(req).then((res) => {{
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {{}});
+        return res;
+      }}).catch(() => caches.match(req))
+    );
+    return;
+  }}
+
+  event.respondWith(
+    caches.match(req).then((cached) => cached || fetch(req).then((res) => {{
+      const copy = res.clone();
+      caches.open(CACHE_NAME).then((c) => c.put(req, copy)).catch(() => {{}});
+      return res;
+    }}))
+  );
+}});
+"""
+    return Response(
+        content=sw_js,
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Service-Worker-Allowed": "/"},
+    )
+
+
 @app.get("/", response_class=HTMLResponse)
 async def index():
     html_content = """<!DOCTYPE html>
@@ -513,12 +600,18 @@ async def index():
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#0B0F14">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="RigMind">
     <title>RigMind | Asistente de reportes de pozo</title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/static/favicon.svg?v=8">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=8">
     <link rel="shortcut icon" href="/static/favicon.svg?v=8">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/app.css?v=33">
+    <link rel="stylesheet" href="/static/app.css?v=__APP_VERSION__">
 </head>
 <body>
     <svg class="svg-sprite" style="display:none;" aria-hidden="true">
@@ -564,6 +657,7 @@ async def index():
             <div class="logo-area" title="RigMind · Asistente de reportes de pozo">
                 <img src="/static/favicon.svg?v=8" alt="RigMind" class="brand-logo">
                 <div class="logo-title"><span class="brand-rig">Rig</span><span class="brand-mind">Mind</span></div>
+                <span class="version-pill" id="appVersionBadge" title="Versión actual de RigMind"><span class="version-dot"></span>v__APP_VERSION__</span>
             </div>
 
             <div class="meta-controls">
@@ -589,6 +683,7 @@ async def index():
             </div>
 
             <div class="header-right">
+                <button class="btn btn-ghost btn-compact" id="btnInstallPwa" onclick="installPwaApp()" style="display:none; color:var(--cyan); border-color:rgba(0,210,180,0.4);" title="Instalar RigMind como app en este dispositivo"><svg class="ui-ico"><use href="#i-download"/></svg> Instalar</button>
                 <button class="btn btn-ghost btn-compact" id="btnThemeToggle" onclick="toggleTheme()" title="Cambiar entre Modo Oscuro y Modo Claro"><svg class="ui-ico"><use href="#i-sun"/></svg></button>
                 <button class="btn btn-ghost btn-compact" id="btnHelpModal" onclick="openHelpModal()" title="Guía rápida de uso y atajos de teclado"><svg class="ui-ico"><use href="#i-help"/></svg> Ayuda</button>
                 <button class="btn btn-ghost btn-compact" id="btnLayoutMode" onclick="cycleLayoutMode()" title="Cambiar distribución: Horizontal (Carril) | 2×2 Clásica | Enfoque Revisión (2+3) | Enfoque Traducción (2+4)"><svg class="ui-ico"><use href="#i-columns"/></svg> Horizontal</button>
@@ -906,11 +1001,11 @@ async def index():
 
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="/static/app.js?v=34"></script>
+    <script src="/static/app.js?v=__APP_VERSION__"></script>
 </body>
 </html>"""
     return HTMLResponse(
-        content=html_content,
+        content=html_content.replace("__APP_VERSION__", APP_VERSION),
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate",
             "Pragma": "no-cache",
