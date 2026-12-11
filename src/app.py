@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.11"
+APP_VERSION = "0.02.12"
 
 
 def _key_paths():
@@ -941,46 +941,66 @@ async def index():
                 <button class="btn btn-ghost btn-compact" onclick="closeModal('helpModal')">✕</button>
             </div>
             <div class="help-tabs-row">
-                <button type="button" class="help-tab-btn active" data-tab="flow" onclick="switchHelpTab('flow')">🚀 Flujo (4 pasos)</button>
-                <button type="button" class="help-tab-btn" data-tab="tips" onclick="switchHelpTab('tips')">🎯 Trucos y Voz</button>
+                <button type="button" class="help-tab-btn active" data-tab="flow" onclick="switchHelpTab('flow')">🚀 Inicio rápido</button>
+                <button type="button" class="help-tab-btn" data-tab="tips" onclick="switchHelpTab('tips')">🖱️ Edición y Voz</button>
+                <button type="button" class="help-tab-btn" data-tab="faq" onclick="switchHelpTab('faq')">🆘 ¿Qué hago si...?</button>
                 <button type="button" class="help-tab-btn" data-tab="keys" onclick="switchHelpTab('keys')">⌨️ Atajos</button>
-                <button type="button" class="help-tab-btn" data-tab="ai" onclick="switchHelpTab('ai')">🔑 Multi-API y PWA</button>
+                <button type="button" class="help-tab-btn" data-tab="ai" onclick="switchHelpTab('ai')">🔑 APIs y App</button>
             </div>
             <div class="modal-body help-modal-body">
                 <div class="help-pane active" id="helpPane-flow">
-                    <div class="help-step"><b>1. Pega o dicta tu reporte en Caja 1:</b> Pega un turno completo (<code>00:00 - 24:00</code>), una nota suelta sin horas, o usa <b>🎙️ Dictar</b> (si tienes Groq/OpenAI usa Whisper).</div>
-                    <div class="help-step"><b>2. Audita (<code>1. Auditar Reporte</code>):</b> Detecta disciplina, normaliza contracciones compactas (<code>Qiny→Qinj</code>, <code>Piny→Pinj</code>, <code>Long→L</code>, <code>arriba/neutro/abajo→PUW/SW/SOW</code>), valida física de Pull Test y lista hallazgos en <b>Caja 3</b>.</div>
-                    <div class="help-step"><b>3. Completa o salta desde Caja 3:</b> Llena los campos <code>[completar: ...]</code> en Caja 2, o haz clic en cualquier ficha de <b>Caja 3</b> para enfocar y sincronizar Caja 1, 2 y 4.</div>
-                    <div class="help-step"><b>4. Traduce, escucha y exporta (<code>2. Traducir</code>):</b> Genera inglés <b>IADC</b> (compacto) o <b>Narrativo</b> en <b>Caja 4</b>, escúchalo con <b>🔊 Read</b> y exporta a Word, Excel o DOR bilingüe.</div>
+                    <div class="help-quickstart-banner">
+                        <div>
+                            <b>👋 ¿Primera vez? Empieza en 30 segundos</b>
+                            <div class="help-quickstart-sub">Prueba con un reporte real o conecta tu clave de IA (sin clave también funciona la auditoría local).</div>
+                        </div>
+                        <div class="help-quickstart-actions">
+                            <button type="button" class="btn btn-compact btn-primary" onclick="closeModal('helpModal'); loadSampleData();">🧪 Cargar ejemplo</button>
+                            <button type="button" class="btn btn-compact" onclick="closeModal('helpModal'); openApiVaultFromBanner(event);">🔑 Configurar API</button>
+                        </div>
+                    </div>
+                    <div class="help-step"><b>1. Pega o dicta tu reporte en Caja 1:</b> Pega el turno completo (<code>00:00 - 24:00</code>), una nota corta sin horas, o dicta con <b>🎙️ Dictar</b>. Al pegar, RigMind separa los párrafos automáticamente.</div>
+                    <div class="help-step"><b>2. Audita (<code>1. Auditar Reporte</code>):</b> Detecta la operación (Slickline, Wireline, Coiled Tubing, ESP, P&amp;A, etc.), normaliza abreviaturas (<code>Qiny→Qinj</code>, <code>Piny→Pinj</code>, <code>Long→L</code>, <code>arriba/neutro/abajo→PUW/SW/SOW</code>), revisa pesos de <i>Pull Test</i> y lista pendientes en <b>Caja 3</b>.</div>
+                    <div class="help-step"><b>3. Completa o salta desde Caja 3:</b> Haz clic sobre cualquier etiqueta amarilla <code>[completar: ...]</code> en Caja 2 para llenarla ahí mismo, o haz clic en una tarjeta de <b>Caja 3</b> para ir directo a esa línea.</div>
+                    <div class="help-step"><b>4. Traduce, escucha y exporta (<code>2. Traducir</code>):</b> Genera inglés técnico <b>IADC</b> o <b>Narrativo</b> en <b>Caja 4</b>, escúchalo con <b>🔊 Read</b> y descarga en Word, Excel o DOR bilingüe.</div>
                 </div>
                 <div class="help-pane" id="helpPane-tips">
-                    <div class="help-step"><b>🎙️ Dictado y 🔊 Lectura Neuronal (ES / EN):</b> Usa <b>🎙️ Dictar</b> (Caja 1) y <b>🔊 Leer / Read</b> (Cajas 2 y 4). Interpreta siglas petroleras (<i>POOH, HMBP, PCE, psi, klb</i>), tiene selector de voz neuronal, controles <code>⏮ / ⏭</code>, modo <code>Todo / 1 Párrafo</code>, <b>salto al hacer clic</b> en otro párrafo y <b>pausa automática al editar</b>.</div>
-                    <div class="help-step"><b>✍️ Popover sobre <code>[completar: ...]</code>:</b> Haz clic dentro de un marcador ámbar o presiona <code>Tab</code>. Escribe el dato y pulsa <code>Enter</code>, usa chips rápidos o quítalo con <b>🗑️ Quitar</b> si no aplica.</div>
-                    <div class="help-step"><b>🎯 Auditar / Re-traducir un solo párrafo:</b> Usa <b>Auditar párrafo</b> (Caja 1) o <b>Re-traducir párrafo</b> (Caja 4) para actualizar solo el bloque activo sin regenerar todo el reporte.</div>
-                    <div class="help-step"><b>🔗 Sincronización triple y Carril Horizontal:</b> Franjas cian <code>1 ↔ 2 ↔ 4</code>, borde ámbar en Caja 4 si editaste Caja 2, accesos <code>1↔2 | 2↔3 | 2↔4</code> y botón <code>◀</code> para colapsar cajas.</div>
+                    <div class="help-step"><b>🖱️ Clic derecho en cualquier caja:</b> Abre el menú rápido con <b>Deshacer</b>, <b>Limpiar texto pegado</b>, <b>¶ Separar párrafos</b>, <b>Buscar y reemplazar</b>, <b>Auditar / Re-traducir un párrafo</b> y <b>Leer desde aquí</b>. <i>(Usa <code>Shift + Clic derecho</code> si necesitas el menú normal del navegador).</i></div>
+                    <div class="help-step"><b>¶ Separar párrafos en Caja 1:</b> Si abres una línea nueva debajo de un párrafo y escribes una hora (ej. <code>08:00</code>), se separa solo. Para notas sin horas, usa <b>clic derecho → ¶ Separar párrafos</b>.</div>
+                    <div class="help-step"><b>✍️ Cuadro rápido sobre <code>[completar: ...]</code>:</b> Haz clic dentro de una etiqueta amarilla (o pulsa <code>Tab</code>), escribe el dato y presiona <code>Enter</code>, usa las sugerencias rápidas o bórralo con <b>🗑️ Quitar</b> si no aplica.</div>
+                    <div class="help-step"><b>🎙️ Dictado y 🔊 Lectura en voz alta (ES / EN):</b> Interpreta siglas petroleras (<i>POOH, HMBP, PCE, psi, klb</i>), permite elegir voz natural, velocidad, modo <code>Todo / 1 Párrafo</code>, saltar haciendo clic en otro párrafo y se pausa sola al editar.</div>
+                </div>
+                <div class="help-pane" id="helpPane-faq">
+                    <div class="help-step"><b>❓ ¿Me equivoqué al editar o borrar algo?</b><br>Haz <b>clic derecho</b> dentro de la caja → <b>↩️ Deshacer cambio</b> (o usa <code>Edición → Deshacer</code>).</div>
+                    <div class="help-step"><b>❓ ¿Solo tengo una nota suelta sin horas?</b><br>Deja <b>Pozo: Aislado</b> o pega la nota directa en Caja 1. RigMind audita y traduce el fragmento sin exigirte las 24 horas del día.</div>
+                    <div class="help-step"><b>❓ ¿Los párrafos quedaron pegados en Caja 1?</b><br>Haz <b>clic derecho → ¶ Separar párrafos</b> (o <b>🧹 Limpiar texto pegado</b>) para dividirlos automáticamente.</div>
+                    <div class="help-step"><b>❓ ¿La IA dice "sin saldo" o da error?</b><br>Si guardaste más de una clave, RigMind cambia automáticamente a la siguiente. Si no, abre el botón de IA arriba a la derecha y elige o pega otra clave.</div>
+                    <div class="help-step"><b>❓ ¿Cambié un solo párrafo y no quiero rehacer todo?</b><br>Ubica el cursor en ese párrafo y haz <b>clic derecho → Auditar solo este párrafo</b> (o en Caja 4, <b>Re-traducir este párrafo</b>). Las líneas editadas muestran borde ámbar para avisarte.</div>
                 </div>
                 <div class="help-pane" id="helpPane-keys">
                     <div class="help-kbd-grid">
                         <div class="help-kbd-row"><kbd>Ctrl</kbd> + <kbd>Enter</kbd><span>Auditar reporte completo (desde Caja 1)</span></div>
                         <div class="help-kbd-row"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd><span>Traducir a Inglés IADC (desde Caja 2)</span></div>
-                        <div class="help-kbd-row"><kbd>Tab</kbd> / <kbd>Alt</kbd> + <kbd>N</kbd><span>Saltar al siguiente <code>[completar: ...]</code> y abrir popover</span></div>
-                        <div class="help-kbd-row"><kbd>Enter</kbd><span>Aplicar valor dentro del popover de completar</span></div>
-                        <div class="help-kbd-row"><kbd>Esc</kbd><span>Detener lectura de voz, cerrar popover o modal activo</span></div>
+                        <div class="help-kbd-row"><kbd>Ctrl</kbd> + <kbd>H</kbd> / <kbd>Ctrl</kbd> + <kbd>F</kbd><span>Abrir Buscar y reemplazar en la caja activa</span></div>
+                        <div class="help-kbd-row"><kbd>Tab</kbd> / <kbd>Alt</kbd> + <kbd>N</kbd><span>Saltar al siguiente <code>[completar: ...]</code></span></div>
+                        <div class="help-kbd-row"><kbd>Enter</kbd><span>Aplicar valor dentro del cuadro de completar</span></div>
+                        <div class="help-kbd-row"><kbd>Esc</kbd><span>Detener lectura de voz, cerrar menú o ventana</span></div>
                         <div class="help-kbd-row"><kbd>Ctrl</kbd> + <kbd>S</kbd><span>Guardar o actualizar el reporte en el historial</span></div>
                     </div>
+                    <div class="help-step"><b>🔗 Vistas rápidas y sincronización:</b> Usa <code>1↔2 | 2↔3 | 2↔4 | Ver las 4</code> arriba del carril y <code>◀</code> en cada caja para colapsar o expandir.</div>
                 </div>
                 <div class="help-pane" id="helpPane-ai">
-                    <div class="help-step"><b>🔑 Bóveda Multi-API + Failover automático:</b> Puedes guardar <b>varias claves a la vez</b> en el botón de IA arriba a la derecha y cambiar entre ellas con 1 clic. Si tu IA activa se queda sin saldo o falla, RigMind prueba automáticamente la siguiente clave guardada.</div>
-                    <div class="help-step"><b>Paso 1 — Obtén una API Key (6 proveedores soportados):</b>
+                    <div class="help-step"><b>🔑 Bóveda Multi-API + Respaldo automático:</b> Guarda <b>varias claves a la vez</b> en el botón de IA arriba a la derecha y cambia entre ellas con 1 clic. Si tu IA activa falla o se queda sin saldo, RigMind prueba automáticamente la siguiente clave guardada.</div>
+                    <div class="help-step"><b>Obtén una API Key (6 proveedores compatibles):</b>
                         <ul class="help-api-list">
-                            <li><b>Google Gemini</b> (capa gratuita): <code>aistudio.google.com</code> → <i>Get API key</i> (<code>AIza...</code>).</li>
-                            <li><b>Groq / Llama 3.3 + Whisper</b> (rápido, capa gratuita): <code>console.groq.com</code> → <i>API Keys</i> (<code>gsk_...</code>).</li>
+                            <li><b>Google Gemini</b> (gratis): <code>aistudio.google.com</code> → <i>Get API key</i> (<code>AIza...</code>).</li>
+                            <li><b>Groq / Llama 3.3 + Dictado HD</b> (rápido, gratis): <code>console.groq.com</code> → <i>API Keys</i> (<code>gsk_...</code>).</li>
                             <li><b>DeepSeek V3/R1</b> (muy económico): <code>platform.deepseek.com</code> → <i>API keys</i> (<code>sk-...</code>).</li>
-                            <li><b>OpenRouter</b> (1 clave para muchos modelos + respaldo <code>:free</code>): <code>openrouter.ai/keys</code> (<code>sk-or-v1-...</code>).</li>
-                            <li><b>OpenAI (GPT-4o + Whisper)</b> o <b>Anthropic (Claude 3.5)</b>: <code>platform.openai.com/api-keys</code> / <code>console.anthropic.com</code>.</li>
+                            <li><b>OpenRouter</b> (varios modelos + respaldo <code>:free</code>): <code>openrouter.ai/keys</code> (<code>sk-or-v1-...</code>).</li>
+                            <li><b>OpenAI (GPT-4o)</b> o <b>Anthropic (Claude 3.5)</b>: <code>platform.openai.com/api-keys</code> / <code>console.anthropic.com</code>.</li>
                         </ul>
                     </div>
-                    <div class="help-step"><b>🎨 Tema Claro/Oscuro y 📲 App Instalable (PWA):</b> Cambia entre modo día y noche con el botón <b>☀️ / 🌙</b>. En Chrome, Edge o Android puedes instalar RigMind como app independiente con <b>📲 Instalar</b> (en iPhone: Safari → <i>Compartir → Agregar a inicio</i>).</div>
+                    <div class="help-step"><b>🎨 Tema, 📲 App y 🔄 Actualizaciones:</b> Cambia entre modo día y noche con <b>☀️ / 🌙</b>, instala RigMind en PC o celular con <b>📲 Instalar</b> (en iPhone: Safari → <i>Compartir → Agregar a inicio</i>) y haz clic en la versión (<code>v__APP_VERSION__</code>) arriba para buscar actualizaciones.</div>
                 </div>
             </div>
         </div>

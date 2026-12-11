@@ -1792,6 +1792,32 @@
         }
         .help-pane { display: none; flex-direction: column; gap: 10px; }
         .help-pane.active { display: flex; }
+        .help-quickstart-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            background: rgba(0, 210, 180, 0.08);
+            border: 1px solid rgba(0, 210, 180, 0.35);
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-size: 0.8rem;
+        }
+        .help-quickstart-sub {
+            color: var(--text-muted);
+            font-size: 0.74rem;
+            margin-top: 2px;
+        }
+        .help-quickstart-actions {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+        html[data-theme="light"] .help-quickstart-banner {
+            background: rgba(13, 148, 136, 0.08);
+            border-color: rgba(13, 148, 136, 0.32);
+        }
         .help-step {
             background: var(--surface-elevated);
             border: 1px solid var(--border);
