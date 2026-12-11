@@ -2189,3 +2189,124 @@
             border-color: rgba(234, 88, 12, 0.4);
             color: #C2410C;
         }
+
+        /* Light Theme Contrast & Legibility Polish (Chips, Checklist, Cards, Tables) */
+        html[data-theme="light"] .pf-chip {
+            background: #F1F5F9;
+            border-color: #CBD5E1;
+            color: #334155;
+        }
+        html[data-theme="light"] .pf-chip.pf-ok {
+            background: #ECFDF5;
+            border-color: #6EE7B7;
+            color: #065F46;
+        }
+        html[data-theme="light"] .pf-chip.pf-warn {
+            background: #FFFBEB;
+            border-color: #FCD34D;
+            color: #92400E;
+        }
+        html[data-theme="light"] .pf-chip.pf-err {
+            background: #FEF2F2;
+            border-color: #FCA5A5;
+            color: #991B1B;
+        }
+        html[data-theme="light"] .pf-tips-btn {
+            background: #EFF6FF;
+            border-color: #93C5FD;
+            color: #1D4ED8;
+        }
+        html[data-theme="light"] .tips-list {
+            background: #F8FAFC;
+            border-color: #CBD5E1;
+            color: #1E293B;
+        }
+        html[data-theme="light"] .chk-filter-btn {
+            background: #FFFFFF;
+            border-color: #CBD5E1;
+            color: #334155;
+        }
+        html[data-theme="light"] .chk-filter-btn:hover {
+            background: #F1F5F9;
+            border-color: var(--cyan);
+            color: #0F172A;
+        }
+        html[data-theme="light"] .chk-filter-btn.active {
+            background: #E6F7F5;
+            border-color: var(--cyan);
+            color: #0F766E;
+        }
+        html[data-theme="light"] .finding-card.clickable:hover {
+            background: #F1F5F9;
+            border-color: #94A3B8;
+        }
+        html[data-theme="light"] .finding-evi {
+            background: #F1F5F9;
+            border-color: #CBD5E1;
+            color: #1E293B;
+        }
+        html[data-theme="light"] .finding-std {
+            color: #475569;
+        }
+        html[data-theme="light"] .finding-fix {
+            color: #047857;
+            font-weight: 500;
+        }
+        html[data-theme="light"] .tag-crit {
+            background: #FEE2E2;
+            color: #991B1B;
+        }
+        html[data-theme="light"] .tag-miss {
+            background: #FEF3C7;
+            color: #92400E;
+        }
+        html[data-theme="light"] .tag-rewrite {
+            background: #EDE9FE;
+            color: #5B21B6;
+        }
+        html[data-theme="light"] .tag-info {
+            background: #E0F2FE;
+            color: #0369A1;
+        }
+        html[data-theme="light"] .chk-rewrite-preview {
+            background: #F5F3FF;
+            border-left-color: #7C3AED;
+            color: #4C1D95;
+        }
+        html[data-theme="light"] .chk-act-btn {
+            background: #FFFFFF;
+            border-color: #CBD5E1;
+            color: #1E293B;
+        }
+        html[data-theme="light"] .chk-act-btn:hover {
+            background: #F1F5F9;
+            border-color: var(--cyan);
+            color: #0F766E;
+        }
+        html[data-theme="light"] .chk-act-btn.chk-act-apply {
+            background: #FFFBEB;
+            border-color: #F59E0B;
+            color: #92400E;
+        }
+        html[data-theme="light"] .chk-act-btn.chk-act-done {
+            background: #ECFDF5;
+            border-color: #34D399;
+            color: #065F46;
+        }
+        html[data-theme="light"] .chk-inline-input,
+        html[data-theme="light"] .blk-card,
+        html[data-theme="light"] .blk-textarea,
+        html[data-theme="light"] .blk-time-input {
+            background: #FFFFFF;
+            border-color: #CBD5E1;
+            color: #0F172A;
+        }
+        html[data-theme="light"] .aligned-table th {
+            background: #F1F5F9;
+            color: #334155;
+            border-bottom-color: #CBD5E1;
+        }
+        html[data-theme="light"] .aligned-table td {
+            border-bottom-color: #E2E8F0;
+            color: #0F172A;
+        }
