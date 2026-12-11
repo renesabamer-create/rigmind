@@ -3550,6 +3550,42 @@ window.onSpeechVoiceChange = onSpeechVoiceChange;
 window.stepSpeechBlock = stepSpeechBlock;
 window.toggleSpeechScope = toggleSpeechScope;
 window.installPwaApp = installPwaApp;
+window.checkAppUpdates = checkAppUpdates;
+
+async function checkAppUpdates() {
+  const badge = $('appVersionBadge');
+  const currentVer = (badge && badge.getAttribute('data-version')) || '';
+  if (badge) {
+    badge.disabled = true;
+    badge.innerHTML = '<span class="version-dot"></span>Buscando...';
+  }
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update().catch(() => {});
+    }
+    const res = await fetch('/api/version?t=' + Date.now(), { cache: 'no-store' });
+    const data = await res.json();
+    const serverVer = (data && data.version) ? String(data.version) : currentVer;
+    if (serverVer && currentVer && serverVer !== currentVer) {
+      showToast('🚀 Nueva versión disponible: v' + serverVer + ' (actualizando...)', 'success');
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      setTimeout(() => window.location.reload(), 900);
+      return;
+    }
+    showToast('✅ Estás en la última versión (v' + (serverVer || currentVer) + ').', 'success');
+  } catch (e) {
+    showToast('No se pudo verificar actualizaciones: ' + e.message, 'warning');
+  } finally {
+    if (badge) {
+      badge.disabled = false;
+      badge.innerHTML = '<span class="version-dot"></span>v' + currentVer;
+    }
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* PWA Service Worker + Instalación                                    */

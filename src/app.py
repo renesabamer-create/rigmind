@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.02"
+APP_VERSION = "0.02.03"
 
 
 def _key_paths():
@@ -507,6 +507,14 @@ DÍA: 4 de 8
 22:30 - 24:00: WOC (1.5/10 h), avance 15%."""
     return {"sample_text": sample_text}
 
+@app.get("/api/version")
+async def get_app_version():
+    return JSONResponse(
+        content={"version": APP_VERSION},
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
 @app.get("/manifest.webmanifest")
 async def pwa_manifest():
     manifest = {
@@ -658,7 +666,7 @@ async def index():
             <div class="logo-area" title="RigMind · Asistente de reportes de pozo">
                 <img src="/static/logo-mark.svg?v=__APP_VERSION__" alt="RigMind" class="brand-logo">
                 <div class="logo-title"><span class="brand-rig">Rig</span><span class="brand-mind">Mind</span></div>
-                <span class="version-pill" id="appVersionBadge" title="Versión actual de RigMind"><span class="version-dot"></span>v__APP_VERSION__</span>
+                <button type="button" class="version-pill" id="appVersionBadge" data-version="__APP_VERSION__" onclick="checkAppUpdates()" title="Clic para buscar actualizaciones"><span class="version-dot"></span>v__APP_VERSION__</button>
             </div>
 
             <div class="meta-controls">
