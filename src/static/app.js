@@ -759,7 +759,7 @@ function _findBlockForLine(lineNum, blocks) {
   return best;
 }
 
-function _buildChecklistItems(findings, comp, box2Text) {
+function _buildChecklistItems(findings, comp, box2Text, tipsList) {
   let blocks = _parseBox2Blocks(box2Text);
   if (!blocks.length && comp && Array.isArray(comp.by_operation)) {
     blocks = comp.by_operation.map((op) => ({
@@ -853,11 +853,31 @@ function _buildChecklistItems(findings, comp, box2Text) {
     });
   });
 
+  (tipsList || []).forEach((tip) => {
+    const tStr = String(tip || '').trim();
+    if (!tStr) return;
+    const mTime = tStr.match(/\b(\d{1,2}:\d{2})\b/);
+    const blk = mTime ? blocks.find((b) => b.from === mTime[1] || b.range.startsWith(mTime[1])) : null;
+    pushUnique({
+      id: 'tip|' + _stableSlug(tStr),
+      kind: 'tip',
+      groupKey: blk ? blk.range : 'Encabezado y Cronología',
+      groupLine: blk ? blk.line : 1,
+      severity: 'info',
+      badge: '💡 CONSEJO DE REDACCIÓN',
+      agent: 'auditor',
+      message: tStr,
+      evidence: blk ? { line: blk.line, quote: blk.text.slice(0, 80) } : null,
+      standard: 'Buenas prácticas IADC / SPE',
+      suggestion: 'Incorpore este detalle en el párrafo correspondiente o descártelo si no aplica.',
+    });
+  });
+
   return items;
 }
 
-function _syncChecklistItems(findings, comp, box2Text, preserveAndAutoResolve) {
-  const newItems = _buildChecklistItems(findings, comp, box2Text);
+function _syncChecklistItems(findings, comp, box2Text, preserveAndAutoResolve, tipsList) {
+  const newItems = _buildChecklistItems(findings, comp, box2Text, tipsList);
   if (!preserveAndAutoResolve) {
     checklistState = {};
     newItems.forEach((it) => {
@@ -1925,14 +1945,12 @@ function applyAuditResponse(data, start, end, opts) {
   }
 
   const tips = $('tipsListContainer');
-  tips.innerHTML = '';
-  tipsList.forEach((t) => tips.appendChild(el('li', 'tip-item', t)));
-  const tipsBtn = $('btnToggleTips');
-  if (tipsBtn) {
-    tipsBtn.style.display = tipsList.length ? 'inline-flex' : 'none';
-    tipsBtn.innerText = '💡 Consejos (' + tipsList.length + ') ▾';
+  if (tips) {
+    tips.innerHTML = '';
+    tips.style.display = 'none';
   }
-  tips.style.display = 'none';
+  const tipsBtn = $('btnToggleTips');
+  if (tipsBtn) tipsBtn.style.display = 'none';
 
   const comp = data.completeness || { score: 0, level: 'Sin datos', missing_required: [] };
   $('tierLabel').innerText = comp.level + ' · ' + comp.score + '%';
@@ -1957,7 +1975,7 @@ function applyAuditResponse(data, start, end, opts) {
   setChip('pfBlanksChip', missing.length ? 'pf-warn' : 'pf-ok',
     missing.length ? '✍️ Faltan: ' + missing.length + ' campos' : '✍️ Campos obligatorios completos');
 
-  _syncChecklistItems(findings, comp, data.corrected_spanish || '', !!options.preserveAi);
+  _syncChecklistItems(findings, comp, data.corrected_spanish || '', !!options.preserveAi, tipsList);
   renderChecklistBoard();
   if (isBlocksMode) renderBlocksEditor();
   if (isAlignedMode) renderAlignedTable();
