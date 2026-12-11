@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.05"
+APP_VERSION = "0.02.06"
 
 
 def _key_paths():

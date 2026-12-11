@@ -1172,6 +1172,7 @@
             flex: 1;
             display: flex;
             min-height: 380px;
+            overflow: hidden;
             background: #0E131A;
         }
         .editor-backdrop {
@@ -2309,4 +2310,17 @@
         html[data-theme="light"] .aligned-table td {
             border-bottom-color: #E2E8F0;
             color: #0F172A;
+        }
+
+        /* Prevent editor textarea from overflowing over bottom status/preflight strips */
+        body.layout-horizontal .card .editor-highlight-wrap textarea.editor-box {
+            min-height: 0;
+            height: 100%;
+            resize: none;
+        }
+        .status-strip,
+        .preflight-strip {
+            flex-shrink: 0;
+            position: relative;
+            z-index: 3;
         }
