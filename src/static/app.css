@@ -1453,10 +1453,19 @@
         }
         body.layout-horizontal .card {
             flex: 0 0 calc(50% - 5px);
-            min-width: 470px;
+            min-width: 440px;
             height: 100%;
             min-height: 0;
             scroll-snap-align: start;
+        }
+        body.layout-horizontal .grid-4box[data-expanded="1"] .card:not(.is-collapsed),
+        body.layout-horizontal .grid-4box[data-expanded="2"] .card:not(.is-collapsed) {
+            flex: 1 1 0;
+            min-width: 300px;
+        }
+        body.layout-horizontal .grid-4box[data-expanded="3"] .card:not(.is-collapsed) {
+            flex: 0 0 calc((100% - 60px) / 2);
+            min-width: 340px;
         }
         body.layout-horizontal .card .card-body {
             flex: 1 1 auto;

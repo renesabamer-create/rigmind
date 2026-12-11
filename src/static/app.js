@@ -73,6 +73,16 @@ function applyLayoutMode(modeKey) {
   const btn = $('btnLayoutMode');
   if (btn) btn.innerHTML = svgIco(found.ico) + ' ' + found.label;
   try { localStorage.setItem('rigmind_layout_mode', found.key); } catch (e) {}
+  syncHorizontalRailLayout();
+}
+
+function syncHorizontalRailLayout() {
+  const grid = document.querySelector('.grid-4box');
+  if (!grid) return;
+  const cards = ['box1Card', 'box2Card', 'box3Card', 'box4Card'].map((id) => $(id)).filter(Boolean);
+  const collapsedCount = cards.filter((c) => c.classList.contains('is-collapsed')).length;
+  grid.dataset.expanded = String(Math.max(1, cards.length - collapsedCount));
+  grid.dataset.collapsed = String(collapsedCount);
 }
 
 function toggleBoxCollapse(cardId, e) {
@@ -83,6 +93,7 @@ function toggleBoxCollapse(cardId, e) {
   card.classList.toggle('is-collapsed');
   const btn = card.querySelector('.btn-collapse-box');
   if (btn) btn.title = card.classList.contains('is-collapsed') ? 'Expandir caja' : 'Colapsar caja';
+  syncHorizontalRailLayout();
 }
 
 function focusHorizontalPair(pair) {
@@ -95,13 +106,14 @@ function focusHorizontalPair(pair) {
     if ($('box1Card')) $('box1Card').classList.add('is-collapsed');
     if ($('box3Card')) $('box3Card').classList.add('is-collapsed');
   }
+  syncHorizontalRailLayout();
 
   document.querySelectorAll('.h-pair-btn').forEach((b) => {
     b.classList.toggle('active', b.getAttribute('data-pair') === pair);
   });
 
   if (grid) {
-    const targetId = pair === '1-2' || pair === 'all' ? 'box1Card' : 'box2Card';
+    const targetId = (pair === '1-2' || pair === 'all' || pair === '2-4') ? 'box1Card' : 'box2Card';
     const targetEl = $(targetId);
     if (targetEl) {
       grid.scrollTo({ left: Math.max(0, targetEl.offsetLeft - grid.offsetLeft), behavior: 'smooth' });
