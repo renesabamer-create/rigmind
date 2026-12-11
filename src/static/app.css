@@ -2369,3 +2369,76 @@
             position: relative;
             z-index: 3;
         }
+
+        /* Floating Find & Replace Bar */
+        .find-replace-bar {
+            position: fixed;
+            top: 60px;
+            right: 14px;
+            z-index: 235;
+            width: min(370px, calc(100vw - 24px));
+            background: rgba(18, 24, 32, 0.96);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 210, 180, 0.5);
+            border-radius: 10px;
+            padding: 9px 11px;
+            box-shadow: var(--shadow-pop);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            animation: toastIn 0.14s ease-out;
+        }
+        html[data-theme="light"] .find-replace-bar {
+            background: rgba(255, 255, 255, 0.97);
+            border-color: rgba(13, 148, 136, 0.5);
+        }
+        .find-bar-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
+        .find-target-pills {
+            display: inline-flex;
+            gap: 3px;
+            background: var(--surface-inset);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 2px;
+        }
+        .find-target-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            padding: 2px 7px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        .find-target-btn.active {
+            background: rgba(0, 210, 180, 0.18);
+            color: var(--cyan);
+            font-weight: 700;
+        }
+        .find-match-count {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            margin-left: auto;
+        }
+        .find-bar-row {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .find-bar-row .blank-pop-input {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+        .speech-opt-btn.is-on {
+            background: rgba(0, 210, 180, 0.18) !important;
+            border-color: var(--cyan) !important;
+            color: var(--cyan) !important;
+            font-weight: 700;
+        }

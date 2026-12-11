@@ -1158,6 +1158,7 @@ function _buildBlankChips(tokenText, paraText) {
 function _replaceActiveBlank(replacement) {
   if (!_activeBlankCtx || !_activeBlankCtx.textarea) return;
   const { textarea, start, end } = _activeBlankCtx;
+  pushEditorUndo(textarea.id === 'englishOutputBox' ? 'box4' : 'box2');
   const txt = textarea.value || '';
   const before = txt.slice(0, start);
   const after = txt.slice(end);
@@ -1396,6 +1397,7 @@ async function retranslateActiveParagraph() {
 
     const newEnPara = (data.english_iadc || '').trim();
     const curEn = (outEl.value || '').trim();
+    pushEditorUndo('box4');
     if (!curEn) {
       outEl.value = newEnPara;
     } else {
@@ -1471,6 +1473,7 @@ async function auditActiveParagraph() {
 
     const newPara = (data.corrected_spanish || blk.text).trim();
     const curPol = (polEl.value || '').trim();
+    pushEditorUndo('box2');
     if (!curPol) {
       polEl.value = newPara;
     } else {
@@ -1511,6 +1514,7 @@ function applyChecklistAutofix(itemId) {
   const ed = $('polishedTextInput');
   if (!ed) return;
   if (ed.value.includes(patch.old)) {
+    pushEditorUndo('box2');
     ed.value = ed.value.replace(patch.old, patch.new);
     box2Dirty = true;
     syncBox2Backdrop();
@@ -3479,6 +3483,12 @@ if (_blankPopInput) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    const frBar = $('findReplaceBar');
+    if (frBar && frBar.style.display !== 'none') {
+      e.preventDefault();
+      closeFindReplaceBar();
+      return;
+    }
     const help = $('helpModal');
     if (help && help.style.display !== 'none') {
       closeModal('helpModal');
@@ -3501,6 +3511,15 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (activeReportId) updateCurrentReport();
     else saveReport();
+  } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'h') {
+    e.preventDefault();
+    openFindReplaceBar();
+  } else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+    const ae = document.activeElement;
+    if (ae && (ae.id === 'rawTextInput' || ae.id === 'polishedTextInput' || ae.id === 'englishOutputBox')) {
+      e.preventDefault();
+      openFindReplaceBar();
+    }
   } else if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'n') {
     e.preventDefault();
     focusNextPlaceholder();
@@ -3569,6 +3588,293 @@ window.stepSpeechBlock = stepSpeechBlock;
 window.toggleSpeechScope = toggleSpeechScope;
 window.installPwaApp = installPwaApp;
 window.checkAppUpdates = checkAppUpdates;
+window.openFindReplaceBar = openFindReplaceBar;
+window.closeFindReplaceBar = closeFindReplaceBar;
+window.setFindTargetBox = setFindTargetBox;
+window.toggleFindCase = toggleFindCase;
+window.findStep = findStep;
+window.replaceCurrentMatch = replaceCurrentMatch;
+window.replaceAllMatches = replaceAllMatches;
+window.undoLastEditorChange = undoLastEditorChange;
+window.cleanActiveEditorText = cleanActiveEditorText;
+
+/* ------------------------------------------------------------------ */
+/* Herramientas de edición: Buscar/Reemplazar, Deshacer, Limpiar       */
+/* ------------------------------------------------------------------ */
+let _lastActiveEditorBox = 'box2';
+const _editorUndoStack = { box1: [], box2: [], box4: [] };
+
+function _getBoxEditorEl(boxKey) {
+  if (boxKey === 'box1') return $('rawTextInput');
+  if (boxKey === 'box4') return $('englishOutputBox');
+  return $('polishedTextInput');
+}
+
+function _getBoxLabel(boxKey) {
+  if (boxKey === 'box1') return 'Caja 1';
+  if (boxKey === 'box4') return 'Caja 4';
+  return 'Caja 2';
+}
+
+function _syncAfterEditorEdit(boxKey) {
+  if (boxKey === 'box1') {
+    syncBox1Backdrop();
+  } else if (boxKey === 'box2') {
+    box2Dirty = true;
+    syncBox2Backdrop();
+    syncBox4Backdrop();
+  } else if (boxKey === 'box4') {
+    syncBox4Backdrop();
+  }
+  captureActiveTabState();
+  const frBar = $('findReplaceBar');
+  if (frBar && frBar.style.display !== 'none') _refreshFindMatches(false);
+}
+
+function pushEditorUndo(boxKey) {
+  const el = _getBoxEditorEl(boxKey);
+  if (!el) return;
+  const stack = _editorUndoStack[boxKey] || (_editorUndoStack[boxKey] = []);
+  const snap = {
+    value: el.value || '',
+    start: el.selectionStart || 0,
+    end: el.selectionEnd || 0,
+  };
+  if (stack.length && stack[stack.length - 1].value === snap.value) return;
+  stack.push(snap);
+  if (stack.length > 25) stack.shift();
+}
+
+function undoLastEditorChange() {
+  const boxKey = _lastActiveEditorBox || 'box2';
+  const stack = _editorUndoStack[boxKey] || [];
+  const el = _getBoxEditorEl(boxKey);
+  if (!stack.length || !el) {
+    showToast('No hay cambios recientes para deshacer en ' + _getBoxLabel(boxKey) + '.', 'info');
+    return;
+  }
+  const snap = stack.pop();
+  el.value = snap.value;
+  el.focus();
+  el.setSelectionRange(snap.start, snap.end);
+  _syncAfterEditorEdit(boxKey);
+  showToast('↩️ Cambio deshecho en ' + _getBoxLabel(boxKey) + '.', 'success');
+}
+
+function cleanActiveEditorText() {
+  const boxKey = _lastActiveEditorBox || 'box2';
+  const el = _getBoxEditorEl(boxKey);
+  if (!el || !(el.value || '').trim()) {
+    showToast('No hay texto para limpiar en ' + _getBoxLabel(boxKey) + '.', 'warning');
+    return;
+  }
+  pushEditorUndo(boxKey);
+  let t = (el.value || '').replace(/\r\n/g, '\n');
+  t = t.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  t = t.replace(/\t+/g, ' ');
+  t = t.split('\n').map((line) => {
+    let l = line.replace(/^\s*[•▪◦‣]\s*/, '');
+    l = l.replace(/[ ]{2,}/g, ' ').replace(/[ ]+$/g, '');
+    return l;
+  }).join('\n');
+  t = t.replace(/\n{3,}/g, '\n\n').trim();
+  if (t === el.value) {
+    showToast('✓ El texto en ' + _getBoxLabel(boxKey) + ' ya está limpio.', 'info');
+    return;
+  }
+  el.value = t;
+  _syncAfterEditorEdit(boxKey);
+  showToast('🧹 Texto limpiado en ' + _getBoxLabel(boxKey) + ' (usa Edición → Deshacer si deseas revertir).', 'success');
+}
+
+const _findState = {
+  boxKey: 'box2',
+  caseSensitive: false,
+  matches: [],
+  idx: -1,
+};
+
+function _detectActiveBoxForFind() {
+  const ae = document.activeElement;
+  if (ae && ae.id === 'rawTextInput') return 'box1';
+  if (ae && ae.id === 'englishOutputBox') return 'box4';
+  if (ae && ae.id === 'polishedTextInput') return 'box2';
+  return _lastActiveEditorBox || 'box2';
+}
+
+function setFindTargetBox(boxKey) {
+  _findState.boxKey = boxKey;
+  _lastActiveEditorBox = boxKey;
+  document.querySelectorAll('.find-target-btn').forEach((b) => {
+    b.classList.toggle('active', b.getAttribute('data-box') === boxKey);
+  });
+  _refreshFindMatches(true);
+}
+
+function toggleFindCase() {
+  _findState.caseSensitive = !_findState.caseSensitive;
+  const btn = $('btnFindCase');
+  if (btn) btn.classList.toggle('is-on', _findState.caseSensitive);
+  _refreshFindMatches(true);
+}
+
+function _refreshFindMatches(jumpToFirst) {
+  const qEl = $('findQueryInput');
+  const cntEl = $('findMatchCount');
+  const el = _getBoxEditorEl(_findState.boxKey);
+  const query = qEl ? qEl.value : '';
+  _findState.matches = [];
+  _findState.idx = -1;
+
+  if (!query || !el) {
+    if (cntEl) cntEl.innerText = '0/0';
+    return;
+  }
+  const text = el.value || '';
+  const esc = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rx = new RegExp(esc, _findState.caseSensitive ? 'g' : 'gi');
+  let m;
+  while ((m = rx.exec(text)) !== null) {
+    _findState.matches.push({ start: m.index, end: m.index + m[0].length });
+    if (m.index === rx.lastIndex) rx.lastIndex++;
+  }
+  if (_findState.matches.length && jumpToFirst) {
+    _findState.idx = 0;
+    _selectFindMatch(0);
+  } else if (cntEl) {
+    cntEl.innerText = _findState.matches.length ? ('0/' + _findState.matches.length) : '0/0';
+  }
+}
+
+function _selectFindMatch(index) {
+  const el = _getBoxEditorEl(_findState.boxKey);
+  const cntEl = $('findMatchCount');
+  const total = _findState.matches.length;
+  if (!el || !total) {
+    if (cntEl) cntEl.innerText = '0/0';
+    return;
+  }
+  const wrapped = ((index % total) + total) % total;
+  _findState.idx = wrapped;
+  const m = _findState.matches[wrapped];
+  el.setSelectionRange(m.start, m.end);
+  const lineNum = (el.value || '').slice(0, m.start).split('\n').length;
+  el.scrollTop = Math.max(0, (lineNum - 4) * 20);
+  const bd = _findState.boxKey === 'box1' ? $('box1Backdrop') : (_findState.boxKey === 'box4' ? $('box4Backdrop') : $('box2Backdrop'));
+  if (bd) bd.scrollTop = el.scrollTop;
+  if (cntEl) cntEl.innerText = (wrapped + 1) + '/' + total;
+}
+
+function findStep(delta) {
+  if (!_findState.matches.length) {
+    _refreshFindMatches(true);
+    return;
+  }
+  const next = _findState.idx === -1 ? 0 : _findState.idx + delta;
+  _selectFindMatch(next);
+}
+
+function replaceCurrentMatch() {
+  const el = _getBoxEditorEl(_findState.boxKey);
+  const replEl = $('replaceQueryInput');
+  if (!el || !_findState.matches.length || _findState.idx < 0) return;
+  const m = _findState.matches[_findState.idx];
+  const repl = replEl ? replEl.value : '';
+  pushEditorUndo(_findState.boxKey);
+  const val = el.value || '';
+  el.value = val.slice(0, m.start) + repl + val.slice(m.end);
+  _syncAfterEditorEdit(_findState.boxKey);
+  const prevIdx = _findState.idx;
+  _refreshFindMatches(false);
+  if (_findState.matches.length) {
+    _selectFindMatch(Math.min(prevIdx, _findState.matches.length - 1));
+  }
+}
+
+function replaceAllMatches() {
+  const el = _getBoxEditorEl(_findState.boxKey);
+  const qEl = $('findQueryInput');
+  const replEl = $('replaceQueryInput');
+  const query = qEl ? qEl.value : '';
+  if (!el || !query) return;
+  const count = _findState.matches.length;
+  if (!count) {
+    showToast('No se encontraron coincidencias en ' + _getBoxLabel(_findState.boxKey) + '.', 'info');
+    return;
+  }
+  pushEditorUndo(_findState.boxKey);
+  const repl = replEl ? replEl.value : '';
+  const esc = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rx = new RegExp(esc, _findState.caseSensitive ? 'g' : 'gi');
+  el.value = (el.value || '').replace(rx, repl);
+  _syncAfterEditorEdit(_findState.boxKey);
+  _refreshFindMatches(false);
+  showToast('✓ Se reemplazaron ' + count + ' coincidencia(s) en ' + _getBoxLabel(_findState.boxKey) + '.', 'success');
+}
+
+function openFindReplaceBar() {
+  const bar = $('findReplaceBar');
+  if (!bar) return;
+  const detectedBox = _detectActiveBoxForFind();
+  const srcEl = _getBoxEditorEl(detectedBox);
+  const selText = (srcEl && srcEl.selectionEnd > srcEl.selectionStart)
+    ? (srcEl.value || '').slice(srcEl.selectionStart, srcEl.selectionEnd)
+    : '';
+  bar.style.display = 'flex';
+  setFindTargetBox(detectedBox);
+  const qEl = $('findQueryInput');
+  if (qEl) {
+    if (selText && selText.length <= 60 && !selText.includes('\n')) qEl.value = selText;
+    _refreshFindMatches(Boolean(qEl.value));
+    setTimeout(() => { qEl.focus(); qEl.select(); }, 10);
+  }
+}
+
+function closeFindReplaceBar() {
+  const bar = $('findReplaceBar');
+  if (bar) bar.style.display = 'none';
+  const el = _getBoxEditorEl(_findState.boxKey);
+  if (el) el.focus();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  [
+    ['rawTextInput', 'box1'],
+    ['polishedTextInput', 'box2'],
+    ['englishOutputBox', 'box4'],
+  ].forEach(([id, key]) => {
+    const node = $(id);
+    if (node) {
+      node.addEventListener('focus', () => { _lastActiveEditorBox = key; });
+      node.addEventListener('click', () => { _lastActiveEditorBox = key; });
+    }
+  });
+  const qEl = $('findQueryInput');
+  if (qEl) {
+    qEl.addEventListener('input', () => _refreshFindMatches(true));
+    qEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        findStep(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeFindReplaceBar();
+      }
+    });
+  }
+  const rEl = $('replaceQueryInput');
+  if (rEl) {
+    rEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        replaceCurrentMatch();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeFindReplaceBar();
+      }
+    });
+  }
+});
 
 async function checkAppUpdates() {
   const badge = $('appVersionBadge');

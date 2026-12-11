@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.07"
+APP_VERSION = "0.02.08"
 
 
 def _key_paths():
@@ -658,6 +658,7 @@ async def index():
         <symbol id="i-square" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
         <symbol id="i-skip-back" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></symbol>
         <symbol id="i-skip-fwd" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></symbol>
     </svg>
 
     <!-- TOP TELEMETRY BAR (STICKY ULTRA-COMPACT) -->
@@ -693,6 +694,15 @@ async def index():
 
             <div class="header-right">
                 <button class="btn btn-ghost btn-compact" id="btnInstallPwa" onclick="installPwaApp()" style="display:none; color:var(--cyan); border-color:rgba(0,210,180,0.4);" title="Instalar RigMind como app en este dispositivo"><svg class="ui-ico"><use href="#i-download"/></svg> Instalar</button>
+                <button class="btn btn-ghost btn-compact" id="btnFindReplace" onclick="openFindReplaceBar()" title="Buscar y reemplazar texto (Ctrl+H o Ctrl+F en editor)"><svg class="ui-ico"><use href="#i-search"/></svg> Buscar</button>
+                <div class="menu-wrap">
+                    <button type="button" class="btn btn-ghost btn-compact" onclick="toggleDropdown('editToolsMenu', event)" title="Herramientas rápidas de edición"><svg class="ui-ico"><use href="#i-edit"/></svg> Edición ▾</button>
+                    <div id="editToolsMenu" class="dropdown-menu" onclick="event.stopPropagation()">
+                        <button type="button" onclick="undoLastEditorChange(); closeDropdowns();">↩️ Deshacer cambio</button>
+                        <button type="button" onclick="cleanActiveEditorText(); closeDropdowns();">🧹 Limpiar texto pegado</button>
+                        <button type="button" onclick="openFindReplaceBar(); closeDropdowns();">🔍 Buscar y reemplazar (Ctrl+H)</button>
+                    </div>
+                </div>
                 <button class="btn btn-ghost btn-compact" id="btnThemeToggle" onclick="toggleTheme()" title="Cambiar entre Modo Oscuro y Modo Claro"><svg class="ui-ico"><use href="#i-sun"/></svg></button>
                 <button class="btn btn-ghost btn-compact" id="btnHelpModal" onclick="openHelpModal()" title="Guía rápida de uso y atajos de teclado"><svg class="ui-ico"><use href="#i-help"/></svg> Ayuda</button>
                 <button class="btn btn-ghost btn-compact" id="btnLayoutMode" onclick="cycleLayoutMode()" title="Cambiar distribución: Horizontal (Carril) | 2×2 Clásica | Enfoque Revisión (2+3) | Enfoque Traducción (2+4)"><svg class="ui-ico"><use href="#i-columns"/></svg> Horizontal</button>
@@ -990,6 +1000,30 @@ async def index():
         <div class="blank-pop-actions">
             <button type="button" class="btn btn-ghost btn-compact" style="color:#F87171; border-color:rgba(248,113,113,0.35);" onclick="removeActiveBlankToken()" title="Eliminar este [completar: ...] del texto">🗑️ Quitar</button>
             <button type="button" class="btn btn-ghost btn-compact" onclick="nextBlankFromPopover()" title="Saltar al siguiente campo pendiente">⏭️ Siguiente</button>
+        </div>
+    </div>
+
+    <!-- BARRA FLOTANTE BUSCAR Y REEMPLAZAR -->
+    <div id="findReplaceBar" class="find-replace-bar" style="display:none;" role="dialog" aria-label="Buscar y reemplazar texto" onclick="event.stopPropagation()">
+        <div class="find-bar-head">
+            <div class="find-target-pills">
+                <button type="button" class="find-target-btn" data-box="box1" onclick="setFindTargetBox('box1')">Caja 1</button>
+                <button type="button" class="find-target-btn active" data-box="box2" onclick="setFindTargetBox('box2')">Caja 2</button>
+                <button type="button" class="find-target-btn" data-box="box4" onclick="setFindTargetBox('box4')">Caja 4</button>
+            </div>
+            <span id="findMatchCount" class="find-match-count">0/0</span>
+            <button type="button" class="blank-pop-close" onclick="closeFindReplaceBar()" title="Cerrar (Esc)">✕</button>
+        </div>
+        <div class="find-bar-row">
+            <input type="text" id="findQueryInput" class="blank-pop-input" placeholder="Buscar..." autocomplete="off">
+            <button type="button" class="btn btn-ghost speech-opt-btn" id="btnFindCase" onclick="toggleFindCase()" title="Coincidir mayúsculas/minúsculas">Aa</button>
+            <button type="button" class="btn btn-ghost speech-opt-btn" onclick="findStep(-1)" title="Coincidencia anterior (Shift+Enter)">↑</button>
+            <button type="button" class="btn btn-ghost speech-opt-btn" onclick="findStep(1)" title="Siguiente coincidencia (Enter)">↓</button>
+        </div>
+        <div class="find-bar-row">
+            <input type="text" id="replaceQueryInput" class="blank-pop-input" placeholder="Reemplazar por..." autocomplete="off">
+            <button type="button" class="btn btn-ghost speech-opt-btn" onclick="replaceCurrentMatch()" title="Reemplazar coincidencia actual">Reemplazar</button>
+            <button type="button" class="btn btn-emerald speech-opt-btn" onclick="replaceAllMatches()" title="Reemplazar todas las coincidencias en esta caja">Todas</button>
         </div>
     </div>
 
