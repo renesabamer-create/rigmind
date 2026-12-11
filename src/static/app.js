@@ -998,7 +998,7 @@ function _computeEditorBlocks(text) {
   lines.forEach((line, idx) => {
     const trimmed = line.trim();
     if (metaRx.test(trimmed)) {
-      lineMeta.push({ key: 'hdr', band: -1, isHeader: true });
+      lineMeta.push({ key: 'hdr', band: -1, isHeader: true, blockStart: false });
       curBlock = null;
       return;
     }
@@ -1009,31 +1009,40 @@ function _computeEditorBlocks(text) {
         const key = 't:' + m[1];
         curBlock = { key, timeKey: m[1], blockIndex: blocks.length, band: paraCount % 2, startLine: idx, endLine: idx, lines: [line] };
         blocks.push(curBlock);
-        lineMeta.push({ key, band: curBlock.band, isHeader: false });
+        const touchesPrev = idx > 0 && lines[idx - 1].trim() !== '';
+        lineMeta.push({ key, band: curBlock.band, isHeader: false, blockStart: touchesPrev });
       } else if (!trimmed) {
-        lineMeta.push({ key: null, band: -1, isHeader: false });
+        if (curBlock && curBlock.timeKey === null) curBlock = null;
+        lineMeta.push({ key: null, band: -1, isHeader: false, blockStart: false });
       } else if (curBlock) {
         curBlock.endLine = idx;
         curBlock.lines.push(line);
-        lineMeta.push({ key: curBlock.key, band: curBlock.band, isHeader: false });
+        lineMeta.push({ key: curBlock.key, band: curBlock.band, isHeader: false, blockStart: false });
       } else {
-        lineMeta.push({ key: 'hdr', band: -1, isHeader: true });
+        paraCount++;
+        const key = 'p:' + paraCount;
+        curBlock = { key, timeKey: null, blockIndex: blocks.length, band: paraCount % 2, startLine: idx, endLine: idx, lines: [line] };
+        blocks.push(curBlock);
+        const touchesPrev = idx > 0 && lines[idx - 1].trim() !== '';
+        lineMeta.push({ key, band: curBlock.band, isHeader: false, blockStart: touchesPrev });
       }
     } else {
       if (!trimmed) {
         curBlock = null;
-        lineMeta.push({ key: null, band: -1, isHeader: false });
+        lineMeta.push({ key: null, band: -1, isHeader: false, blockStart: false });
       } else {
+        let isStart = false;
         if (!curBlock) {
           paraCount++;
           const key = 'p:' + paraCount;
           curBlock = { key, timeKey: null, blockIndex: blocks.length, band: paraCount % 2, startLine: idx, endLine: idx, lines: [line] };
           blocks.push(curBlock);
+          isStart = idx > 0 && lines[idx - 1].trim() !== '';
         } else {
           curBlock.endLine = idx;
           curBlock.lines.push(line);
         }
-        lineMeta.push({ key: curBlock.key, band: curBlock.band, isHeader: false });
+        lineMeta.push({ key: curBlock.key, band: curBlock.band, isHeader: false, blockStart: isStart });
       }
     }
   });
@@ -1075,6 +1084,7 @@ function _renderBackdrop(textareaEl, backdropEl, mode) {
     else if (meta.key && staleTimeKeys.has(meta.key)) cls.push('hl-band-stale');
     else if (meta.band === 0) cls.push('hl-band-even');
     else if (meta.band === 1) cls.push('hl-band-odd');
+    if (meta.blockStart) cls.push('hl-block-start');
     return '<div class="' + cls.join(' ') + '">' + (lineHtml || '&#8203;') + '</div>';
   });
   backdropEl.innerHTML = htmlLines.join('');
@@ -3359,7 +3369,40 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const rawEd = $('rawTextInput');
   if (rawEd) {
-    rawEd.addEventListener('input', () => { syncBox1Backdrop(); captureActiveTabState(); });
+    rawEd.addEventListener('input', (e) => {
+      // Si el usuario abre una línea nueva debajo de un párrafo y escribe una hora (ej. 08:00),
+      // insertar automáticamente la línea en blanco para separar ambos bloques conservando el cursor.
+      if (e && e.inputType === 'insertText' && rawEd.selectionStart === rawEd.selectionEnd) {
+        const pos = rawEd.selectionStart;
+        const val = rawEd.value || '';
+        const lineStart = val.lastIndexOf('\n', pos - 1) + 1;
+        const beforeCaretOnLine = val.slice(lineStart, pos);
+        if (/^\s*\d{1,2}:\d{2}$/.test(beforeCaretOnLine) && lineStart >= 2) {
+          const prevEnd = lineStart - 1;
+          const prevStart = val.lastIndexOf('\n', prevEnd - 1) + 1;
+          const prevLine = val.slice(prevStart, prevEnd).trim();
+          if (prevLine) {
+            pushEditorUndo('box1');
+            rawEd.value = val.slice(0, lineStart) + '\n' + val.slice(lineStart);
+            rawEd.setSelectionRange(pos + 1, pos + 1);
+          }
+        }
+      }
+      syncBox1Backdrop();
+      captureActiveTabState();
+    });
+    rawEd.addEventListener('paste', (e) => {
+      const clip = e.clipboardData && e.clipboardData.getData('text/plain');
+      if (!clip) return;
+      const separated = _separateParagraphsText(clip);
+      if (separated !== clip.replace(/\r\n/g, '\n')) {
+        e.preventDefault();
+        pushEditorUndo('box1');
+        _insertAtCaret(rawEd, separated);
+        _syncAfterEditorEdit('box1');
+        showToast('¶ Párrafos separados automáticamente al pegar.', 'info');
+      }
+    });
     rawEd.addEventListener('scroll', () => {
       const bd = $('box1Backdrop');
       if (bd) bd.scrollTop = rawEd.scrollTop;
@@ -3604,6 +3647,7 @@ window.replaceCurrentMatch = replaceCurrentMatch;
 window.replaceAllMatches = replaceAllMatches;
 window.undoLastEditorChange = undoLastEditorChange;
 window.cleanActiveEditorText = cleanActiveEditorText;
+window.separateActiveEditorParagraphs = separateActiveEditorParagraphs;
 
 /* ------------------------------------------------------------------ */
 /* Herramientas de edición: Buscar/Reemplazar, Deshacer, Limpiar       */
@@ -3668,6 +3712,51 @@ function undoLastEditorChange() {
   showToast('↩️ Cambio deshecho en ' + _getBoxLabel(boxKey) + '.', 'success');
 }
 
+function _separateParagraphsText(rawText) {
+  const timeRx = /^\s*\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\b/;
+  const metaRx = /^\s*(?:pozo|well|campo|field|operadora|operator|contratista|contractor|equipo|rig|taladro|fecha|date|d[ií]a|day|turno|shift|fluido|fluid)\s*[:=]/i;
+  const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cur = lines[i];
+    const curTrim = cur.trim();
+    if (i > 0 && curTrim) {
+      const prev = out.length ? out[out.length - 1] : '';
+      const prevTrim = prev.trim();
+      if (prevTrim) {
+        const curIsTime = timeRx.test(cur);
+        const prevIsMeta = metaRx.test(prevTrim);
+        const curIsMeta = metaRx.test(curTrim);
+        const prevEndsSentence = /[.!?…]["'»)]*\s*$/.test(prevTrim);
+        const curStartsSentence = /^[A-ZÁÉÍÓÚÑÜ0-9•\-*]/.test(curTrim);
+        if (curIsTime || (prevIsMeta && !curIsMeta) || (prevEndsSentence && curStartsSentence)) {
+          out.push('');
+        }
+      }
+    }
+    out.push(cur);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+function separateActiveEditorParagraphs() {
+  const boxKey = _lastActiveEditorBox || 'box1';
+  const el = _getBoxEditorEl(boxKey);
+  if (!el || !(el.value || '').trim()) {
+    showToast('No hay texto para separar en ' + _getBoxLabel(boxKey) + '.', 'warning');
+    return;
+  }
+  pushEditorUndo(boxKey);
+  const nextVal = _separateParagraphsText(el.value).trim();
+  if (nextVal === el.value) {
+    showToast('✓ Los párrafos en ' + _getBoxLabel(boxKey) + ' ya están separados.', 'info');
+    return;
+  }
+  el.value = nextVal;
+  _syncAfterEditorEdit(boxKey);
+  showToast('¶ Párrafos separados en ' + _getBoxLabel(boxKey) + '.', 'success');
+}
+
 function cleanActiveEditorText() {
   const boxKey = _lastActiveEditorBox || 'box2';
   const el = _getBoxEditorEl(boxKey);
@@ -3684,7 +3773,7 @@ function cleanActiveEditorText() {
     l = l.replace(/[ ]{2,}/g, ' ').replace(/[ ]+$/g, '');
     return l;
   }).join('\n');
-  t = t.replace(/\n{3,}/g, '\n\n').trim();
+  t = _separateParagraphsText(t).replace(/\n{3,}/g, '\n\n').trim();
   if (t === el.value) {
     showToast('✓ El texto en ' + _getBoxLabel(boxKey) + ' ya está limpio.', 'info');
     return;
@@ -3955,6 +4044,7 @@ function _showEditorContextMenu(x, y, boxKey, el, bd) {
     openFindReplaceBar();
   });
   addItem('↩️ Deshacer cambio', '', () => undoLastEditorChange());
+  addItem('¶ Separar párrafos', '', () => separateActiveEditorParagraphs());
   addItem('🧹 Limpiar texto pegado', '', () => cleanActiveEditorText());
 
   addSep();
