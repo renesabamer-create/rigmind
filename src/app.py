@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.06"
+APP_VERSION = "0.02.07"
 
 
 def _key_paths():
@@ -995,16 +995,20 @@ async def index():
 
     <!-- MINI REPRODUCTOR DE VOZ SINCRONIZADO -->
     <div id="speechPlayerBar" class="speech-player-bar" style="display:none;" role="region" aria-label="Reproductor de lectura en voz alta">
-        <span id="speechStatusText" class="speech-status-text"><svg class="ui-ico"><use href="#i-volume"/></svg> Leyendo...</span>
-        <div class="speech-controls">
+        <div class="speech-top-row">
+            <span id="speechStatusText" class="speech-status-text"><svg class="ui-ico"><use href="#i-volume"/></svg> Leyendo...</span>
+            <div class="speech-transport">
+                <button type="button" class="btn btn-ghost speech-tbtn" onclick="stepSpeechBlock(-1)" title="Párrafo anterior"><svg class="ui-ico"><use href="#i-skip-back"/></svg></button>
+                <button type="button" class="btn speech-tbtn speech-tbtn-play" id="btnSpeechPause" onclick="toggleSpeechPause()" title="Pausar o reanudar"><svg class="ui-ico"><use href="#i-pause"/></svg></button>
+                <button type="button" class="btn btn-ghost speech-tbtn" onclick="stepSpeechBlock(1)" title="Siguiente párrafo"><svg class="ui-ico"><use href="#i-skip-fwd"/></svg></button>
+                <button type="button" class="btn btn-ghost speech-tbtn speech-tbtn-stop" onclick="stopSpeech()" title="Detener lectura (Esc)"><svg class="ui-ico"><use href="#i-square"/></svg></button>
+            </div>
+        </div>
+        <div class="speech-options-row">
             <select id="speechVoiceSelect" class="meta-input speech-voice-select" onchange="onSpeechVoiceChange()" title="Elegir voz neuronal o navegador offline"></select>
-            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechScope" onclick="toggleSpeechScope()" title="Leer todo el reporte continuo o detenerse al terminar este párrafo">Todo</button>
-            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechAcronymMode" onclick="toggleSpeechAcronymMode()" title="Alternar entre interpretar significado de siglas o deletrearlas">Siglas: Interpretar</button>
-            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechRate" onclick="cycleSpeechRate()" title="Cambiar velocidad de lectura">1.0×</button>
-            <button type="button" class="btn btn-ghost btn-compact" onclick="stepSpeechBlock(-1)" title="Párrafo anterior"><svg class="ui-ico"><use href="#i-skip-back"/></svg></button>
-            <button type="button" class="btn btn-ghost btn-compact" id="btnSpeechPause" onclick="toggleSpeechPause()" title="Pausar o reanudar"><svg class="ui-ico"><use href="#i-pause"/></svg></button>
-            <button type="button" class="btn btn-ghost btn-compact" onclick="stepSpeechBlock(1)" title="Siguiente párrafo"><svg class="ui-ico"><use href="#i-skip-fwd"/></svg></button>
-            <button type="button" class="btn btn-ghost btn-compact" style="color:#F87171;" onclick="stopSpeech()" title="Detener lectura (Esc)"><svg class="ui-ico"><use href="#i-square"/></svg></button>
+            <button type="button" class="btn btn-ghost speech-opt-btn" id="btnSpeechScope" onclick="toggleSpeechScope()" title="Leer todo el reporte continuo o detenerse al terminar este párrafo">Todo</button>
+            <button type="button" class="btn btn-ghost speech-opt-btn" id="btnSpeechAcronymMode" onclick="toggleSpeechAcronymMode()" title="Alternar entre interpretar significado de siglas o deletrearlas">Siglas: Interpretar</button>
+            <button type="button" class="btn btn-ghost speech-opt-btn" id="btnSpeechRate" onclick="cycleSpeechRate()" title="Cambiar velocidad de lectura">1.0×</button>
         </div>
     </div>
 

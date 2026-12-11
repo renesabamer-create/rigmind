@@ -2014,53 +2014,98 @@
         .speech-player-bar {
             position: fixed;
             left: 50%;
-            bottom: 18px;
+            bottom: 16px;
             transform: translateX(-50%);
             z-index: 220;
             display: flex;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-            max-width: calc(100vw - 24px);
-            background: var(--panel-bg);
-            border: 1px solid var(--cyan);
-            border-radius: 999px;
-            padding: 6px 12px 6px 14px;
+            flex-direction: column;
+            gap: 7px;
+            width: min(460px, calc(100vw - 24px));
+            background: rgba(18, 24, 32, 0.94);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(0, 210, 180, 0.55);
+            border-radius: 12px;
+            padding: 9px 12px;
             box-shadow: var(--shadow-pop);
             animation: toastIn 0.16s ease-out;
+        }
+        html[data-theme="light"] .speech-player-bar {
+            background: rgba(255, 255, 255, 0.96);
+            border-color: rgba(13, 148, 136, 0.55);
+        }
+        .speech-top-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
         }
         .speech-status-text {
             display: inline-flex;
             align-items: center;
             gap: 6px;
-            font-size: 0.76rem;
-            font-weight: 600;
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            font-weight: 700;
             color: var(--cyan);
-            max-width: 280px;
+            min-width: 0;
+            flex: 1 1 auto;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
         }
-        .speech-controls {
+        .speech-transport {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+        }
+        .speech-tbtn {
+            width: 30px;
+            height: 28px;
+            padding: 0 !important;
+            justify-content: center;
+            border-radius: 7px !important;
+        }
+        .speech-tbtn-play {
+            background: var(--cyan) !important;
+            border-color: var(--cyan) !important;
+            color: #081018 !important;
+        }
+        html[data-theme="light"] .speech-tbtn-play {
+            color: #FFFFFF !important;
+        }
+        .speech-tbtn-stop {
+            color: var(--crimson) !important;
+            border-color: rgba(239, 68, 68, 0.35) !important;
+        }
+        .speech-options-row {
             display: flex;
             align-items: center;
-            gap: 5px;
+            gap: 6px;
             flex-wrap: wrap;
+            padding-top: 6px;
+            border-top: 1px solid var(--border-soft);
         }
         .speech-voice-select {
-            padding: 3px 6px;
+            flex: 1 1 165px;
+            min-width: 140px;
+            padding: 4px 7px;
             font-size: 0.72rem;
-            max-width: 155px;
+            border-radius: 6px;
+        }
+        .speech-opt-btn {
+            padding: 4px 8px !important;
+            font-size: 0.71rem !important;
+            min-height: 26px !important;
+            border-radius: 6px !important;
         }
         @media (max-width: 768px) {
             .speech-player-bar {
                 bottom: 58px;
-                border-radius: 10px;
                 width: calc(100vw - 16px);
-                justify-content: space-between;
             }
-            .speech-status-text {
-                max-width: 100%;
+            .speech-opt-btn {
+                flex: 0 1 auto;
             }
         }
 
