@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.08"
+APP_VERSION = "0.02.09"
 
 
 def _key_paths():
@@ -1045,6 +1045,9 @@ async def index():
             <button type="button" class="btn btn-ghost speech-opt-btn" id="btnSpeechRate" onclick="cycleSpeechRate()" title="Cambiar velocidad de lectura">1.0×</button>
         </div>
     </div>
+
+    <!-- MENÚ CONTEXTUAL (CLIC DERECHO EN EDITORES) -->
+    <div id="editorContextMenu" class="ctx-menu" style="display:none;" role="menu" onclick="event.stopPropagation()"></div>
 
     <div id="toastContainer" class="toast-container"></div>
 

@@ -3462,6 +3462,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 document.addEventListener('click', (e) => {
   closeDropdowns();
+  hideEditorContextMenu();
   if (e && e.target && (e.target.closest('#blankQuickPopover') || e.target.id === 'polishedTextInput' || e.target.id === 'englishOutputBox' || e.target.id === 'btnNextPlaceholder')) {
     return;
   }
@@ -3483,6 +3484,12 @@ if (_blankPopInput) {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    const ctxMenu = $('editorContextMenu');
+    if (ctxMenu && ctxMenu.style.display !== 'none') {
+      e.preventDefault();
+      hideEditorContextMenu();
+      return;
+    }
     const frBar = $('findReplaceBar');
     if (frBar && frBar.style.display !== 'none') {
       e.preventDefault();
@@ -3862,7 +3869,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
-  const rEl = $('replaceQueryInput');
+    const rEl = $('replaceQueryInput');
   if (rEl) {
     rEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -3874,7 +3881,115 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   }
+  _initEditorContextMenu();
 });
+
+function hideEditorContextMenu() {
+  const m = $('editorContextMenu');
+  if (m) m.style.display = 'none';
+}
+
+function _initEditorContextMenu() {
+  const map = [
+    ['rawTextInput', 'box1', 'box1Backdrop'],
+    ['polishedTextInput', 'box2', 'box2Backdrop'],
+    ['englishOutputBox', 'box4', 'box4Backdrop'],
+  ];
+  map.forEach(([id, boxKey, bdId]) => {
+    const el = $(id);
+    if (!el) return;
+    el.addEventListener('contextmenu', (e) => {
+      if (e.shiftKey) return; // Shift + Clic derecho abre el menú nativo del navegador
+      e.preventDefault();
+      _lastActiveEditorBox = boxKey;
+      syncPeerBoxFromCursor(boxKey);
+      _showEditorContextMenu(e.clientX, e.clientY, boxKey, el, $(bdId));
+    });
+  });
+}
+
+function _showEditorContextMenu(x, y, boxKey, el, bd) {
+  const menu = $('editorContextMenu');
+  if (!menu) return;
+  menu.innerHTML = '';
+
+  const hasSel = el && el.selectionEnd > el.selectionStart;
+  const blankAtCursor = _findBlankAtCursor(el);
+  const addItem = (label, kbd, fn) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ctx-item';
+    btn.innerHTML = '<span>' + label + '</span>' + (kbd ? '<span class="ctx-kbd">' + kbd + '</span>' : '');
+    btn.addEventListener('click', () => {
+      hideEditorContextMenu();
+      fn();
+    });
+    menu.appendChild(btn);
+  };
+  const addSep = () => {
+    const d = document.createElement('div');
+    d.className = 'ctx-sep';
+    menu.appendChild(d);
+  };
+
+  if (blankAtCursor) {
+    addItem('✍️ Completar / quitar campo', 'Tab', () => maybeShowBlankPopover(el, bd, true));
+    addSep();
+  }
+
+  if (boxKey === 'box1') {
+    addItem('🎯 Auditar este párrafo', '', () => auditActiveParagraph());
+    addItem('🎙️ Dictar aquí', '', () => toggleDictation());
+  } else if (boxKey === 'box2') {
+    addItem('🚀 Re-traducir este párrafo', '', () => retranslateActiveParagraph());
+    addItem('🔊 Leer desde aquí (ES)', '', () => speakFromEditor('box2'));
+    addItem('🎯 Siguiente [completar]', 'Alt+N', () => focusNextPlaceholder());
+  } else if (boxKey === 'box4') {
+    addItem('🎯 Re-traducir este párrafo', '', () => retranslateActiveParagraph());
+    addItem('🔊 Read from here (EN)', '', () => speakFromEditor('box4'));
+  }
+
+  addSep();
+  addItem('🔍 Buscar y reemplazar', 'Ctrl+H', () => {
+    el.focus();
+    openFindReplaceBar();
+  });
+  addItem('↩️ Deshacer cambio', '', () => undoLastEditorChange());
+  addItem('🧹 Limpiar texto pegado', '', () => cleanActiveEditorText());
+
+  addSep();
+  addItem(hasSel ? '📋 Copiar selección' : '📋 Copiar todo', '', () => {
+    const txt = hasSel ? (el.value || '').slice(el.selectionStart, el.selectionEnd) : (el.value || '');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(() => showToast('📋 Copiado al portapapeles.', 'success')).catch(() => {});
+    }
+  });
+  addItem('📥 Pegar en cursor', '', async () => {
+    try {
+      const clip = await navigator.clipboard.readText();
+      if (clip) {
+        pushEditorUndo(boxKey);
+        _insertAtCaret(el, clip);
+        _syncAfterEditorEdit(boxKey);
+      }
+    } catch (err) {
+      showToast('Use Ctrl+V para pegar (permiso de portapapeles requerido).', 'info');
+    }
+  });
+
+  const hint = document.createElement('div');
+  hint.className = 'ctx-hint';
+  hint.innerText = 'Shift + Clic derecho: menú nativo';
+  menu.appendChild(hint);
+
+  menu.style.display = 'flex';
+  const mw = menu.offsetWidth || 240;
+  const mh = menu.offsetHeight || 260;
+  const left = Math.min(x, window.innerWidth - mw - 8);
+  const top = Math.min(y, window.innerHeight - mh - 8);
+  menu.style.left = Math.max(8, left) + 'px';
+  menu.style.top = Math.max(8, top) + 'px';
+}
 
 async function checkAppUpdates() {
   const badge = $('appVersionBadge');
