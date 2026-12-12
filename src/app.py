@@ -21,7 +21,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.12"
+APP_VERSION = "0.02.13"
 
 
 def _key_paths():
@@ -529,7 +529,7 @@ async def pwa_manifest():
         "theme_color": "#0B0F14",
         "icons": [
             {
-                "src": "/static/favicon.svg?v=8",
+                "src": f"/static/favicon.svg?v={APP_VERSION}",
                 "sizes": "any",
                 "type": "image/svg+xml",
                 "purpose": "any maskable",
@@ -551,7 +551,7 @@ const SHELL_ASSETS = [
   '/static/app.css?v={APP_VERSION}',
   '/static/app.js?v={APP_VERSION}',
   '/static/logo-mark.svg?v={APP_VERSION}',
-  '/static/favicon.svg?v=8'
+  '/static/favicon.svg?v={APP_VERSION}'
 ];
 
 self.addEventListener('install', (event) => {{
@@ -615,9 +615,9 @@ async def index():
     <meta name="apple-mobile-web-app-title" content="RigMind">
     <title>RigMind | Asistente de reportes de pozo</title>
     <link rel="manifest" href="/manifest.webmanifest">
-    <link rel="apple-touch-icon" href="/static/favicon.svg?v=8">
-    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=8">
-    <link rel="shortcut icon" href="/static/favicon.svg?v=8">
+    <link rel="apple-touch-icon" href="/static/favicon.svg?v=__APP_VERSION__">
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=__APP_VERSION__">
+    <link rel="shortcut icon" href="/static/favicon.svg?v=__APP_VERSION__">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/static/app.css?v=__APP_VERSION__">
