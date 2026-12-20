@@ -1699,6 +1699,15 @@ function _buildChecklistCard(item) {
       }
     };
     actions.appendChild(btnDis);
+
+    const btnTeach = el('button', 'chk-act-btn chk-act-teach', '🧠 Enseñar');
+    btnTeach.type = 'button';
+    btnTeach.title = 'Corregir o enseñar una regla permanente a RigMind a partir de esta ficha';
+    btnTeach.onclick = (e) => {
+      e.stopPropagation();
+      toggleTeachFeedbackBox(card, item);
+    };
+    actions.appendChild(btnTeach);
   } else {
     const btnRes = el('button', 'chk-act-btn', '↩ Restaurar');
     btnRes.type = 'button';
@@ -3051,10 +3060,308 @@ async function startNextShift() {
   await execNextShift();
 }
 
-async function openMemoryModal() {
+const RULES_STORAGE_KEY = 'rigmind_learned_rules_v1';
+let _memoryModalTab = 'rules';
+
+function _getCachedRules() {
+  try {
+    const raw = localStorage.getItem(RULES_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) { return []; }
+}
+
+function _setCachedRules(rules) {
+  try { localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(Array.isArray(rules) ? rules : [])); } catch (e) {}
+}
+
+async function _syncRulesWithServerOnBoot() {
+  try {
+    const res = await fetch('/api/rules');
+    const serverRules = await res.json();
+    const localRules = _getCachedRules();
+    if (localRules.length && Array.isArray(serverRules) && serverRules.length < localRules.length) {
+      await fetch('/api/rules/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rules: localRules, replace: false }),
+      });
+      const r2 = await fetch('/api/rules');
+      _setCachedRules(await r2.json());
+    } else if (Array.isArray(serverRules)) {
+      _setCachedRules(serverRules);
+    }
+  } catch (e) {}
+}
+
+function _suggestTriggerFromItem(item) {
+  const quote = (item.evidence && item.evidence.quote) ? String(item.evidence.quote) : '';
+  const cleaned = (quote || item.missingLabel || item.badge || '')
+    .replace(/\[[^\]]+\]/g, ' ')
+    .replace(/[^\wáéíóúñÁÉÍÓÚÑ\s/-]/g, ' ')
+    .trim();
+  return cleaned.split(/\s+/).slice(0, 5).join(' ');
+}
+
+function toggleTeachFeedbackBox(card, item) {
+  const existing = card.querySelector('.teach-box');
+  if (existing) { existing.remove(); return; }
+
+  const box = el('div', 'teach-box');
+  box.onclick = (e) => e.stopPropagation();
+  box.appendChild(el('div', 'teach-title', '🧠 Enseñar regla a RigMind (se aplica en Auditoría y Traducción)'));
+
+  const row1 = el('div', 'teach-row');
+  const selKind = document.createElement('select');
+  selKind.className = 'teach-select';
+  [
+    ['terminology', 'Término incorrecto'],
+    ['false_positive', 'Falso positivo (no aplica)'],
+    ['missing_field', 'Dato faltante real'],
+    ['translation', 'Regla de traducción EN'],
+  ].forEach(([val, lbl]) => {
+    const o = document.createElement('option');
+    o.value = val; o.textContent = lbl;
+    selKind.appendChild(o);
+  });
+
+  const selScope = document.createElement('select');
+  selScope.className = 'teach-select';
+  const curWell = (($('wellNameInput') || {}).value || '').trim();
+  const oGlobal = document.createElement('option'); oGlobal.value = 'global'; oGlobal.textContent = 'Todos los pozos';
+  selScope.appendChild(oGlobal);
+  if (curWell && curWell.toLowerCase() !== 'aislado') {
+    const oWell = document.createElement('option'); oWell.value = 'well'; oWell.textContent = 'Solo ' + curWell;
+    selScope.appendChild(oWell);
+  }
+  row1.appendChild(selKind);
+  row1.appendChild(selScope);
+  box.appendChild(row1);
+
+  const inpTrig = document.createElement('input');
+  inpTrig.className = 'teach-input';
+  inpTrig.placeholder = 'Palabras clave que activan la regla (ej. vientos de torre, guy wire)';
+  inpTrig.value = _suggestTriggerFromItem(item);
+  box.appendChild(inpTrig);
+
+  const row2 = el('div', 'teach-row');
+  const inpAvoid = document.createElement('input');
+  inpAvoid.className = 'teach-input';
+  inpAvoid.placeholder = 'Evitar (ej. torque aplicado)';
+  const inpPrefer = document.createElement('input');
+  inpPrefer.className = 'teach-input';
+  inpPrefer.placeholder = 'Usar en su lugar (ej. pretensión lb/klb)';
+  row2.appendChild(inpAvoid);
+  row2.appendChild(inpPrefer);
+  box.appendChild(row2);
+
+  const inpNote = document.createElement('textarea');
+  inpNote.className = 'teach-textarea';
+  inpNote.rows = 2;
+  inpNote.placeholder = 'Tu corrección (ej. Al tensionar vientos de torre no es torque sino pretensión en lb/klb).';
+  box.appendChild(inpNote);
+
+  const foot = el('div', 'teach-actions');
+  const btnSave = el('button', 'btn btn-primary btn-compact', '💾 Guardar regla');
+  btnSave.type = 'button';
+  btnSave.onclick = async () => {
+    const noteVal = inpNote.value.trim();
+    const trigVal = inpTrig.value.trim();
+    const avoidVal = inpAvoid.value.trim();
+    const preferVal = inpPrefer.value.trim();
+    if (!noteVal && !preferVal && !avoidVal) {
+      showToast('Escribe al menos una corrección o término para guardar la regla.', 'warning');
+      return;
+    }
+    const discVal = (window.latestAuditData && window.latestAuditData.detected_discipline && window.latestAuditData.detected_discipline.code) || '';
+    const payload = {
+      kind: selKind.value,
+      trigger: trigVal.split(',').map((s) => s.trim()).filter(Boolean),
+      avoid: avoidVal,
+      prefer: preferVal,
+      discipline: discVal,
+      scope: selScope.value,
+      well: selScope.value === 'well' ? curWell : '',
+      note: noteVal,
+      active: true,
+    };
+    try {
+      const res = await fetch('/api/rules/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'No se pudo guardar');
+      const rAll = await fetch('/api/rules');
+      _setCachedRules(await rAll.json());
+      if (selKind.value === 'false_positive') {
+        dismissChecklistItem(item.id, 'Falso positivo enseñado');
+      }
+      box.remove();
+      showToast('🧠 Regla guardada (' + data.rule.id + '). Se aplicará en próximas auditorías y traducciones.', 'success');
+    } catch (err) {
+      showToast('Error al guardar regla: ' + err.message, 'error');
+    }
+  };
+  const btnCancel = el('button', 'btn btn-ghost btn-compact', 'Cancelar');
+  btnCancel.type = 'button';
+  btnCancel.onclick = () => box.remove();
+  foot.appendChild(btnSave);
+  foot.appendChild(btnCancel);
+  box.appendChild(foot);
+
+  card.appendChild(box);
+  inpNote.focus();
+}
+
+function switchMemoryTab(tab) {
+  _memoryModalTab = tab || 'rules';
+  if ($('memTabRules')) $('memTabRules').classList.toggle('active', _memoryModalTab === 'rules');
+  if ($('memTabExemplars')) $('memTabExemplars').classList.toggle('active', _memoryModalTab === 'exemplars');
+  renderMemoryModalContent();
+}
+
+async function openMemoryModal(tab) {
+  if (tab) _memoryModalTab = tab;
   $('memoryModal').style.display = 'flex';
+  if ($('memTabRules')) $('memTabRules').classList.toggle('active', _memoryModalTab === 'rules');
+  if ($('memTabExemplars')) $('memTabExemplars').classList.toggle('active', _memoryModalTab === 'exemplars');
+  await renderMemoryModalContent();
+}
+
+async function exportLearnedRulesJson() {
+  try {
+    const res = await fetch('/api/rules');
+    const rules = await res.json();
+    const blob = new Blob([JSON.stringify(rules, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'rigmind_reglas_aprendidas.json';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showToast('📥 Respaldo de reglas exportado.', 'success');
+  } catch (e) {
+    showToast('Error al exportar reglas: ' + e.message, 'error');
+  }
+}
+
+function importLearnedRulesJson() {
+  const fi = document.createElement('input');
+  fi.type = 'file';
+  fi.accept = '.json,application/json';
+  fi.onchange = async () => {
+    const file = fi.files && fi.files[0];
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      const rules = Array.isArray(parsed) ? parsed : (parsed.rules || []);
+      const res = await fetch('/api/rules/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rules, replace: false }),
+      });
+      const data = await res.json();
+      const rAll = await fetch('/api/rules');
+      _setCachedRules(await rAll.json());
+      showToast('📤 Importadas ' + (data.added || 0) + ' regla(s) nueva(s) (total: ' + (data.total || 0) + ').', 'success');
+      renderMemoryModalContent();
+    } catch (e) {
+      showToast('Archivo JSON inválido: ' + e.message, 'error');
+    }
+  };
+  fi.click();
+}
+
+async function renderMemoryModalContent() {
   const body = $('memoryModalBody');
-  body.innerText = 'Cargando ejemplos...';
+  if (!body) return;
+  body.innerText = 'Cargando...';
+
+  if (_memoryModalTab === 'rules') {
+    try {
+      const res = await fetch('/api/rules');
+      const rules = await res.json();
+      _setCachedRules(rules);
+      body.innerHTML = '';
+
+      const toolbar = el('div', 'rules-toolbar');
+      const btnExp = el('button', 'btn btn-ghost btn-compact', '⬇ Exportar JSON');
+      btnExp.onclick = () => exportLearnedRulesJson();
+      const btnImp = el('button', 'btn btn-ghost btn-compact', '⬆ Importar JSON');
+      btnImp.onclick = () => importLearnedRulesJson();
+      const btnNew = el('button', 'btn btn-primary btn-compact', '+ Nueva regla');
+      btnNew.onclick = () => {
+        if (body.querySelector('.teach-box')) return;
+        const wrap = el('div', '');
+        toggleTeachFeedbackBox(wrap, { id: 'manual', badge: 'Manual', evidence: { quote: '' } });
+        const tb = wrap.querySelector('.teach-box');
+        if (tb) body.insertBefore(tb, toolbar.nextSibling);
+      };
+      toolbar.appendChild(btnNew);
+      toolbar.appendChild(btnExp);
+      toolbar.appendChild(btnImp);
+      body.appendChild(toolbar);
+
+      if (!rules || !rules.length) {
+        body.appendChild(el('div', 'chk-hint', 'No hay reglas aprendidas todavía. Usa «🧠 Enseñar» en cualquier ficha de Caja 3.'));
+        return;
+      }
+
+      const kindLabels = {
+        terminology: 'Término',
+        false_positive: 'Falso positivo',
+        missing_field: 'Dato faltante',
+        translation: 'Traducción EN',
+      };
+
+      rules.forEach((r) => {
+        const card = el('div', 'mem-item rule-card' + (r.active === false ? ' is-inactive' : ''));
+        const head = el('div', 'mem-item-head');
+        const trig = Array.isArray(r.trigger) ? r.trigger.join(', ') : String(r.trigger || '');
+        const left = el('span', '');
+        left.appendChild(el('span', 'rule-badge', kindLabels[r.kind] || r.kind));
+        left.appendChild(document.createTextNode(' ' + (r.id || '') + ' · ' + (trig || 'General') + (r.scope === 'well' && r.well ? (' · [' + r.well + ']') : '')));
+        head.appendChild(left);
+
+        const acts = el('div', 'rule-acts');
+        const tog = el('button', 'btn btn-ghost btn-compact', r.active === false ? 'Activar' : 'Pausar');
+        tog.onclick = async () => {
+          await fetch('/api/rules/' + encodeURIComponent(r.id) + '/toggle', { method: 'POST' });
+          renderMemoryModalContent();
+        };
+        const del = el('button', 'btn btn-ghost btn-compact', '🗑️');
+        del.style.color = '#F87171';
+        del.onclick = () => {
+          _armConfirmButton(del, '¿Eliminar?', async () => {
+            await fetch('/api/rules/' + encodeURIComponent(r.id), { method: 'DELETE' });
+            renderMemoryModalContent();
+          });
+        };
+        acts.appendChild(tog);
+        acts.appendChild(del);
+        head.appendChild(acts);
+        card.appendChild(head);
+
+        if (r.avoid || r.prefer) {
+          const line = [];
+          if (r.avoid) line.push('⛔ Evitar: ' + r.avoid);
+          if (r.prefer) line.push('✅ Usar: ' + r.prefer);
+          card.appendChild(el('div', 'mem-item-pre', line.join('   →   ')));
+        }
+        if (r.note) card.appendChild(el('div', 'mem-item-pre', r.note));
+        body.appendChild(card);
+      });
+    } catch (e) {
+      body.innerText = 'Error al cargar reglas: ' + e.message;
+    }
+    return;
+  }
+
   try {
     const res = await fetch('/api/memory');
     const items = await res.json();
@@ -3072,7 +3379,7 @@ async function openMemoryModal() {
       del.onclick = () => {
         _armConfirmButton(del, '¿Eliminar?', async () => {
           await fetch('/api/memory/' + encodeURIComponent(m.id), { method: 'DELETE' });
-          openMemoryModal();
+          renderMemoryModalContent();
         });
       };
       head.appendChild(del);
@@ -3369,6 +3676,7 @@ document.addEventListener('DOMContentLoaded', () => {
   loadWellSuggestions();
   loadDisciplinesList();
   initWorkspaceTabs();
+  _syncRulesWithServerOnBoot();
   refreshWellContextBadge();
   try {
     const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
@@ -3617,6 +3925,9 @@ window.refreshWellContextBadge = refreshWellContextBadge;
 window.openWellContextModal = openWellContextModal;
 window.startNextShift = startNextShift;
 window.openMemoryModal = openMemoryModal;
+window.switchMemoryTab = switchMemoryTab;
+window.exportLearnedRulesJson = exportLearnedRulesJson;
+window.importLearnedRulesJson = importLearnedRulesJson;
 window.closeModal = closeModal;
 window.setChecklistFilter = setChecklistFilter;
 window.onDisciplineChange = onDisciplineChange;

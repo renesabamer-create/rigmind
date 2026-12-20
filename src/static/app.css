@@ -1535,6 +1535,87 @@
             body.layout-horizontal .btn-collapse-box { display: none !important; }
         }
 
+        .chk-act-teach {
+            color: #A78BFA;
+            border-color: rgba(167, 139, 250, 0.38);
+        }
+        .chk-act-teach:hover {
+            background: rgba(167, 139, 250, 0.14);
+        }
+        .teach-box {
+            margin-top: 8px;
+            padding: 10px;
+            border-radius: 8px;
+            background: rgba(167, 139, 250, 0.08);
+            border: 1px solid rgba(167, 139, 250, 0.38);
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .teach-title {
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: #C4B5FD;
+        }
+        .teach-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+        }
+        .teach-select,
+        .teach-input,
+        .teach-textarea {
+            width: 100%;
+            background: var(--bg-base);
+            color: var(--text-main);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 5px 8px;
+            font-size: 0.74rem;
+            font-family: inherit;
+        }
+        .teach-textarea { resize: vertical; min-height: 44px; }
+        .teach-actions {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+        }
+        .rules-toolbar {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-bottom: 10px;
+        }
+        .rule-card.is-inactive { opacity: 0.55; }
+        .rule-badge {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 999px;
+            font-size: 0.67rem;
+            font-weight: 700;
+            background: rgba(167, 139, 250, 0.18);
+            color: #C4B5FD;
+            margin-right: 4px;
+        }
+        .rule-acts {
+            display: flex;
+            gap: 4px;
+            align-items: center;
+        }
+        html[data-theme="light"] .chk-act-teach {
+            color: #6D28D9;
+            border-color: rgba(109, 40, 217, 0.32);
+        }
+        html[data-theme="light"] .teach-box {
+            background: rgba(109, 40, 217, 0.06);
+            border-color: rgba(109, 40, 217, 0.3);
+        }
+        html[data-theme="light"] .teach-title { color: #5B21B6; }
+        html[data-theme="light"] .rule-badge {
+            background: rgba(109, 40, 217, 0.12);
+            color: #5B21B6;
+        }
+
         /* Floating Quick-Action Popover for [completar: ...] */
         .blank-popover {
             position: fixed;

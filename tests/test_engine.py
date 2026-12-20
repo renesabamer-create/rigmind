@@ -359,4 +359,56 @@ def test_openrouter_provider_detection():
     assert detect_provider("AIzaSyAbCdEf") == "gemini"
 
 
+def test_learned_rules_selection_prompt_and_filter():
+    import os
+    import tempfile
+    import src.engine.learning_memory as lm
+
+    orig_path = lm.RULES_FILE
+    with tempfile.TemporaryDirectory() as td:
+        lm.RULES_FILE = os.path.join(td, "learned_rules.json")
+        try:
+            rules = lm.load_learned_rules()
+            assert len(rules) >= 1 and rules[0]["id"] == "rule-001"
+
+            # Terminology rule selection & prompt formatting
+            hits = lm.select_relevant_rules(
+                "Al tensionar vientos de torre se registra torque aplicado",
+                discipline="RIG_MOVE",
+                well="Yopo-1",
+            )
+            assert any("pretensión" in (r.get("prefer") or "") for r in hits)
+            prompt_es = lm.format_rules_for_prompt(hits, lang="es")
+            assert "REGLAS CORREGIDAS POR EL INGENIERO" in prompt_es
+            assert "torque aplicado" in prompt_es
+
+            # Local finding annotation for terminology rule
+            findings = [{"badge": "INFO", "message": "Registrar torque aplicado en vientos", "suggestion": ""}]
+            annotated = lm.filter_findings_with_rules(findings, "tensionar vientos de torre", discipline="RIG_MOVE")
+            assert len(annotated) == 1
+            assert "Regla aprendida" in annotated[0]["suggestion"]
+
+            # False positive suppression rule
+            fp = lm.save_learned_rule({
+                "kind": "false_positive",
+                "trigger": ["prueba de grua"],
+                "avoid": "certificado de alambre",
+                "scope": "global",
+                "note": "No aplica en izaje",
+            })
+            assert fp["id"].startswith("rule-")
+            fp_findings = [{"badge": "FALTA", "message": "Falta certificado de alambre en prueba de grua"}]
+            filtered = lm.filter_findings_with_rules(fp_findings, "prueba de grua")
+            assert filtered == []
+
+            # Toggle & import deduplication
+            toggled = lm.toggle_learned_rule(fp["id"])
+            assert toggled is not None and toggled["active"] is False
+            imp = lm.import_learned_rules([fp], replace=False)
+            assert imp["added"] == 0
+            assert lm.delete_learned_rule(fp["id"]) is True
+        finally:
+            lm.RULES_FILE = orig_path
+
+
 

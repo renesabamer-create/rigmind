@@ -7,7 +7,11 @@ from typing import Dict, Any, Tuple, List, Optional
 
 from src.engine.disciplines import get_discipline_profile
 from src.engine.llm_network import execute_llm_request, execute_groq_chat, execute_openrouter_chat, detect_provider
-from src.engine.learning_memory import select_relevant_examples
+from src.engine.learning_memory import (
+    format_rules_for_prompt,
+    select_relevant_examples,
+    select_relevant_rules,
+)
 from src.engine.text_rules import (
     ACRONYMS,
     GLOSSARY,
@@ -626,6 +630,8 @@ def _translation_user_prompt(
     discipline: Optional[str] = None,
     style: str = "iadc",
 ) -> str:
+    rules = select_relevant_rules(text, discipline=discipline, well=well_name, limit=8)
+    rules_block = format_rules_for_prompt(rules, lang="en")
     examples = select_relevant_examples(text, ops=[discipline] if discipline else None, limit=2)
     ex_block = ""
     if examples:
@@ -653,6 +659,7 @@ def _translation_user_prompt(
     return (
         f"DISCIPLINE FOCUS ({prof['label']}):\n{prof['translator_glossary']}\n"
         f"{style_note}\n\n"
+        f"{rules_block}"
         f"{ex_block}Translate these Spanish operational notes for Well '{well_name}':\n\n{text}"
     )
 

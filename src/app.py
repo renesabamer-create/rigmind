@@ -13,7 +13,16 @@ from src.engine.auditor import PROFILES_FILE, load_well_profile, run_audit
 from src.engine.disciplines import list_selectable_disciplines
 from src.engine.translator import audit_translation_qaqc, translate_to_iadc_english
 from src.engine.llm_network import test_ai_provider_connection, detect_provider, get_ssl_context
-from src.engine.learning_memory import delete_from_memory, load_memory, save_to_memory
+from src.engine.learning_memory import (
+    delete_from_memory,
+    delete_learned_rule,
+    import_learned_rules,
+    load_learned_rules,
+    load_memory,
+    save_learned_rule,
+    save_to_memory,
+    toggle_learned_rule,
+)
 from src.engine import store
 from src.engine.export import build_docx, build_xlsx
 
@@ -21,7 +30,7 @@ app = FastAPI(title="RigMind - Asistente de reportes de pozo")
 app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")), name="static")
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-APP_VERSION = "0.02.13"
+APP_VERSION = "0.03.00"
 
 
 def _key_paths():
@@ -141,6 +150,22 @@ class SaveMemoryRequest(BaseModel):
     spanish_exemplar: str
     english_iadc: str
     learning_tip: str
+
+class SaveRuleRequest(BaseModel):
+    id: Optional[str] = None
+    kind: Optional[str] = "terminology"
+    trigger: Any = []
+    avoid: Optional[str] = ""
+    prefer: Optional[str] = ""
+    discipline: Optional[str] = ""
+    scope: Optional[str] = "global"
+    well: Optional[str] = ""
+    note: str = ""
+    active: Optional[bool] = True
+
+class ImportRulesRequest(BaseModel):
+    rules: list = []
+    replace: Optional[bool] = False
 
 class ReportPayload(BaseModel):
     well: Optional[str] = "Well"
@@ -364,6 +389,30 @@ async def api_save_memory(req: SaveMemoryRequest):
 @app.delete("/api/memory/{item_id}")
 async def api_delete_memory(item_id: str):
     return {"ok": delete_from_memory(item_id)}
+
+@app.get("/api/rules")
+async def api_get_rules():
+    return load_learned_rules()
+
+@app.post("/api/rules/save")
+async def api_save_rule(req: SaveRuleRequest):
+    saved = save_learned_rule(req.model_dump())
+    return {"ok": True, "rule": saved}
+
+@app.post("/api/rules/{rule_id}/toggle")
+async def api_toggle_rule(rule_id: str):
+    updated = toggle_learned_rule(rule_id)
+    if not updated:
+        return JSONResponse({"error": "Regla no encontrada"}, status_code=404)
+    return {"ok": True, "rule": updated}
+
+@app.delete("/api/rules/{rule_id}")
+async def api_delete_rule(rule_id: str):
+    return {"ok": delete_learned_rule(rule_id)}
+
+@app.post("/api/rules/import")
+async def api_import_rules(req: ImportRulesRequest):
+    return import_learned_rules(req.rules, replace=bool(req.replace))
 
 def _export_response(blob: bytes, fmt: str, well: str, report_date: str) -> Response:
     safe_well = "".join(c for c in (well or "Well") if c.isalnum() or c in "-_") or "Well"
@@ -904,12 +953,16 @@ async def index():
         </div>
     </div>
 
-    <!-- MODAL: MEMORIA DORADA (FEW-SHOT) -->
+    <!-- MODAL: MEMORIA DORADA & REGLAS APRENDIDAS -->
     <div id="memoryModal" class="modal-backdrop" style="display:none;" onclick="if(event.target===this) closeModal('memoryModal')">
         <div class="modal-card modal-card-wide">
             <div class="modal-head">
-                <span>📚 Memoria Dorada (Ejemplos aprobados)</span>
+                <span>🧠 Memoria y Reglas Aprendidas</span>
                 <button class="btn btn-ghost btn-compact" onclick="closeModal('memoryModal')">✕</button>
+            </div>
+            <div class="help-tabs-row">
+                <button type="button" class="help-tab-btn active" id="memTabRules" onclick="switchMemoryTab('rules')">🧠 Reglas Aprendidas</button>
+                <button type="button" class="help-tab-btn" id="memTabExemplars" onclick="switchMemoryTab('exemplars')">⭐ Ejemplos Dorados</button>
             </div>
             <div class="modal-body" id="memoryModalBody">Cargando...</div>
         </div>

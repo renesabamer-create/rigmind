@@ -16,7 +16,11 @@ from typing import Any, Dict, Optional
 
 from src.engine.disciplines import get_discipline_profile
 from src.engine.llm_network import detect_provider, execute_llm_request, execute_groq_chat, execute_openrouter_chat
-from src.engine.learning_memory import select_relevant_examples
+from src.engine.learning_memory import (
+    format_rules_for_prompt,
+    select_relevant_examples,
+    select_relevant_rules,
+)
 
 # ---------------------------------------------------------------------------
 # Prompt del auditor
@@ -76,6 +80,8 @@ def _user_msg(
     fragment_mode: bool = False,
     context_hint: Optional[str] = None,
 ) -> str:
+    rules = select_relevant_rules(text, discipline=discipline, well=well_name, limit=8)
+    rules_block = format_rules_for_prompt(rules, lang="es")
     examples = select_relevant_examples(text, ops=[discipline] if discipline else None, limit=2)
     ex_block = ""
     if examples:
@@ -108,6 +114,7 @@ def _user_msg(
         f"{prof['auditor_playbook']}\n\n"
         f"{mode_note}"
         f"{ctx_block}"
+        f"{rules_block}"
         f"{ex_block}"
         f"Notas crudas (auditar, sanear, proponer mejoras descriptivas sin inventar datos):\n\n{text}"
     )

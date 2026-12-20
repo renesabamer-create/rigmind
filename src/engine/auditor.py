@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.engine.completeness import detect_ops, evaluate as evaluate_completeness
 from src.engine.disciplines import get_discipline_profile
+from src.engine.learning_memory import filter_findings_with_rules
 from src.engine.period import (
     append_completion_markers,
     append_completion_markers_by_line,
@@ -896,6 +897,11 @@ def run_audit(
                 suggestion="Agregue pozo y fecha al inicio del reporte.",
             ))
 
+    # -- filtro y enriquecimiento con reglas aprendidas del ingeniero -----
+    final_op = discipline_override or (comp["ops_detected"][0] if comp["ops_detected"] else primary_op)
+    final_disc = get_discipline_profile(final_op)
+    findings = filter_findings_with_rules(findings, corrected, discipline=final_disc["code"], well=well_name)
+
     # -- diff y orden -----------------------------------------------------
     diff_html = generate_diff_html(baseline_text if baseline_text is not None else raw_text, corrected)
     findings.sort(key=lambda f: SEV_ORDER.get(f["severity"], 9))
@@ -918,9 +924,6 @@ def run_audit(
             "Presiones de prueba: baja 250-350 psi y alta al rating; siempre con tiempo estabilizado.",
             "Cotas siempre con desde/hasta en ft MD y profundidad final del pozo.",
         ]
-
-    final_op = discipline_override or (comp["ops_detected"][0] if comp["ops_detected"] else primary_op)
-    final_disc = get_discipline_profile(final_op)
 
     return {
         "mode": "fragment" if is_fragment else "timed",
