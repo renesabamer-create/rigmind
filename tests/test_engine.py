@@ -411,4 +411,24 @@ def test_learned_rules_selection_prompt_and_filter():
             lm.RULES_FILE = orig_path
 
 
+def test_internal_consistency_checks():
+    from src.engine.auditor import check_internal_consistency
+
+    # Guy wires + torque -> pretension warning
+    f1 = check_internal_consistency("Al tensionar vientos de torre se registra torque aplicado de 500 ft-lb.")
+    assert any("PRETENSIÓN VS TORQUE" in x["badge"] for x in f1)
+
+    # Contradictory wire gauges
+    f2 = check_internal_consistency("08:00-10:00: Arma slickline 0.125\". 10:00-12:00: Baja alambre 0.108\".")
+    assert any("CALIBRES DE ALAMBRE" in x["badge"] for x in f2)
+
+    # Contradictory fluid densities without change/pill/cement
+    f3 = check_internal_consistency("08:00-10:00: Fluido 8.6 ppg en tanque. 10:00-12:00: Circula con 9.4 ppg.")
+    assert any("DENSIDAD DE FLUIDO" in x["badge"] for x in f3)
+
+    # Valid cement slurry vs brine should NOT flag
+    f4 = check_internal_consistency("Circula salmuera 8.6 ppg y bombea lechada de cemento 15.8 ppg.")
+    assert not any("DENSIDAD DE FLUIDO" in x["badge"] for x in f4)
+
+
 

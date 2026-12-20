@@ -173,11 +173,14 @@ DISCIPLINES: Dict[str, Dict[str, Any]] = {
         "label": "Movilización / Arme / Desarme (Rig Move)",
         "agent": "rig-move",
         "auditor_playbook": (
-            "Especialidad MOVILIZACIÓN Y LOGÍSTICA:\n"
-            "- Exige avance R/D, R/M, R/U (%), conciliación de cargas (movidas/totales) y hora exacta de recibo/liberación de equipo para corte de tarifa."
+            "Especialidad MOVILIZACIÓN, ARME, IZAJE Y LOGÍSTICA (API RP 4G / API RP 2D):\n"
+            "- Exige avance R/D, R/M, R/U (%), conciliación de cargas (movidas/totales) y hora exacta de recibo/liberación de equipo para corte de tarifa.\n"
+            "- VIENTOS DE TORRE / GUY WIRES: exige pretensión en lb o klb medida con dinamómetro, verificación de templadores/grapas y prueba de anclas (API RP 4G). NUNCA uses ni pidas 'torque' en vientos de torre (el torque aplica a roscas y bridas, no a cables de retenida).\n"
+            "- IZAJE / GRÚAS / BRAZO ARTICULADO: exige capacidad, peso de la carga, permiso de izaje crítico/plan de izaje y prueba preoperacional."
         ),
         "translator_glossary": (
-            "Rig Move IADC terms: Rig Down (R/D) X%, Rig Move (R/M) X% (cur/tot loads), Rig Up (R/U) X%, rig acceptance / handover @ HH:MM hrs, lump sum / day rate."
+            "Rig Move IADC terms: Rig Down (R/D) X%, Rig Move (R/M) X% (cur/tot loads), Rig Up (R/U) X%, rig acceptance / handover @ HH:MM hrs, lump sum / day rate, "
+            "guy wire pretension X lb / klb (measured w/ dynamometer, NEVER 'applied torque'), anchor pull test (API RP 4G), mast safety dogs pinned, lifting plan."
         ),
     },
     "NPT": {

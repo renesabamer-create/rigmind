@@ -95,6 +95,59 @@ def load_well_profile(well_name: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def check_internal_consistency(text: str) -> List[Dict[str, Any]]:
+    """
+    Detecta contradicciones internas y confusiones físicas frecuentes dentro del mismo reporte:
+    - 'torque' aplicado a vientos de torre / guy wires (debe ser pretensión en lb/klb).
+    - Calibres distintos de alambre slickline en el mismo turno sin indicar cambio de unidad/alambre.
+    - Densidades de fluido (ppg) distintas sin mencionar cambio de fluido, píldora o lechada.
+    """
+    out: List[Dict[str, Any]] = []
+    if not text:
+        return out
+
+    # 1. Vientos de torre + torque (error de terminología física)
+    guy_torque_rx = re.compile(
+        r"(?:vientos?\s+(?:de\s+(?:la\s+)?torre|del\s+m[aá]stil)|guy\s*wires?|templadores?)[^.\n]{0,70}\btorque\b|\btorque\b[^.\n]{0,70}(?:vientos?\s+(?:de\s+(?:la\s+)?torre|del\s+m[aá]stil)|guy\s*wires?|templadores?)",
+        re.IGNORECASE,
+    )
+    for m in guy_torque_rx.finditer(text):
+        line = text.count("\n", 0, m.start()) + 1
+        out.append(_finding(
+            "rig-move", "warning", "⚠️ PRETENSIÓN VS TORQUE",
+            "En vientos de torre / guy wires no se aplica 'torque' sino 'pretensión' (medida en lb o klb con dinamómetro).",
+            evidence_line=line,
+            evidence_quote=_quote(text, m.start(), m.end(), 30),
+            standard="API RP 4G",
+            suggestion="Reemplazar 'torque' por 'pretensión de vientos (lb/klb)' y registrar el valor medido. En inglés: 'guy wire pretension'.",
+            op="RIG_MOVE",
+        ))
+
+    # 2. Calibres de alambre slickline contradictorios en el mismo reporte
+    wire_gauges = sorted(set(re.findall(r"\b(0\.092|0\.108|0\.125|0\.140|0\.150|0\.160)\s*(?:\"|in|pulg)", text, re.IGNORECASE)))
+    if len(wire_gauges) >= 2 and not re.search(r"cambi[oó]\s+(?:de\s+)?alambre|reel|carrete|segunda\s+unidad|unidad\s+2", text, re.IGNORECASE):
+        out.append(_finding(
+            "slickline", "warning", "⚠️ CONSISTENCIA: CALIBRES DE ALAMBRE",
+            f"Se mencionan múltiples calibres de alambre ({', '.join(g + chr(34) for g in wire_gauges)}) en el mismo reporte sin indicar cambio de carrete o unidad.",
+            standard="API Spec 9A / QA-QC",
+            suggestion="Confirmar si hubo cambio de carrete/alambre o corregir el calibre equivocado.",
+            op="SLICKLINE",
+        ))
+
+    # 3. Densidades de fluido (ppg) contradictorias sin cambio de fluido/cemento
+    ppg_vals = sorted({float(v) for v in re.findall(r"\b(\d{1,2}\.\d{1,2})\s*ppg\b", text, re.IGNORECASE) if 7.0 <= float(v) <= 18.0})
+    has_cement_or_pill = bool(re.search(r"cemento|lechada|slurry|p[ií]ldora|pill|cambi[oó]\s+de\s+fluido|desplaz[oó]|spacer|preflujo", text, re.IGNORECASE))
+    if len(ppg_vals) >= 2 and not has_cement_or_pill and (max(ppg_vals) - min(ppg_vals) >= 0.3):
+        out.append(_finding(
+            "well-control", "warning", "⚠️ CONSISTENCIA: DENSIDAD DE FLUIDO",
+            f"Se reportan distintas densidades ({', '.join(f'{v:g} ppg' for v in ppg_vals)}) sin mencionar cambio de fluido o píldora.",
+            standard="Control de pozo / QA-QC",
+            suggestion="Verificar la densidad real del fluido en el sistema o documentar el cambio de fluido/píldora.",
+        ))
+
+    return out
+
+
 # ---------------------------------------------------------------------------
 # 1. Correcciones deterministas (solo lo demostrable)
 # ---------------------------------------------------------------------------
@@ -896,6 +949,10 @@ def run_audit(
                 "Faltan en el encabezado: " + ", ".join(req) + ".",
                 suggestion="Agregue pozo y fecha al inicio del reporte.",
             ))
+
+    # -- consistencia interna (pretensión vs torque, calibres, ppg) ------
+    for f_cons in check_internal_consistency(corrected):
+        findings.append(f_cons)
 
     # -- filtro y enriquecimiento con reglas aprendidas del ingeniero -----
     final_op = discipline_override or (comp["ops_detected"][0] if comp["ops_detected"] else primary_op)
