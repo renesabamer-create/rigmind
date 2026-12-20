@@ -123,13 +123,68 @@
         }
         .tabs-bar {
             display: flex;
+            flex-direction: column;
+            gap: 3px;
+            margin-top: 4px;
+            padding-top: 4px;
+            border-top: 1px solid #1E293B;
+        }
+        .wells-tabs-row,
+        .subtabs-row {
+            display: flex;
             align-items: center;
             gap: 4px;
-            margin-top: 5px;
-            padding-top: 5px;
-            border-top: 1px solid #1E293B;
             overflow-x: auto;
             scrollbar-width: thin;
+        }
+        .subtabs-row {
+            padding-left: 8px;
+            border-left: 2px solid rgba(0, 210, 180, 0.35);
+            margin-left: 2px;
+        }
+        .well-tab {
+            padding: 2px 8px;
+            font-weight: 600;
+        }
+        .well-tab.is-isolated {
+            border-style: dashed;
+        }
+        .sub-tab {
+            padding: 1px 7px;
+            font-size: 0.68rem;
+            opacity: 0.92;
+        }
+        .sub-add-btn {
+            padding: 1px 7px;
+            font-size: 0.67rem;
+        }
+        .tab-count-badge {
+            font-size: 0.62rem;
+            padding: 0 5px;
+            border-radius: 999px;
+            background: rgba(148, 163, 184, 0.2);
+            color: var(--text-muted);
+        }
+        .tab-item.active .tab-count-badge {
+            background: rgba(0, 210, 180, 0.25);
+            color: var(--cyan);
+        }
+        .tab-rename-input {
+            background: var(--bg-base);
+            color: var(--text-main);
+            border: 1px solid var(--cyan);
+            border-radius: 3px;
+            font-family: var(--font-mono);
+            font-size: 0.69rem;
+            padding: 0 4px;
+            width: 110px;
+            outline: none;
+        }
+        html[data-theme="light"] .tabs-bar {
+            border-top-color: var(--border);
+        }
+        html[data-theme="light"] .subtabs-row {
+            border-left-color: rgba(13, 148, 136, 0.45);
         }
         .tab-item {
             display: inline-flex;

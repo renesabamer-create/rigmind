@@ -3430,6 +3430,7 @@ function _newEmptyTab(patch) {
   return Object.assign({
     id: 'tab-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
     well: 'Aislado',
+    customTitle: '',
     periodStart: '00:00',
     periodEnd: '24:00',
     auditMode: 'auto',
@@ -3449,24 +3450,153 @@ function _newEmptyTab(patch) {
   }, patch || {});
 }
 
+function _normWellName(name) {
+  const s = String(name || '').trim();
+  return s || 'Aislado';
+}
+
+function _wellGroupKey(name) {
+  return _normWellName(name).toLowerCase();
+}
+
+function _getWellGroups() {
+  const map = new Map();
+  workspaceTabs.forEach((t) => {
+    const label = _normWellName(t.well);
+    const key = _wellGroupKey(label);
+    if (!map.has(key)) map.set(key, { key, label, tabs: [] });
+    map.get(key).tabs.push(t);
+  });
+  return Array.from(map.values());
+}
+
+function _tabPendingCount(tab) {
+  if (!tab || !tab.latestAuditData) return 0;
+  const arr = (tab.latestAuditData.agent_findings || []);
+  const st = tab.checklistState || {};
+  let cnt = 0;
+  arr.forEach((f) => {
+    const sev = (f.severity || 'info').toLowerCase();
+    if (sev === 'critical' || sev === 'warning') {
+      const done = Object.values(st).some((v) => v && (v.status === 'done' || v.status === 'dismissed'));
+      if (!done || true) cnt++;
+    }
+  });
+  return (tab.latestAuditData.preflight && typeof tab.latestAuditData.preflight.missing_required === 'number')
+    ? tab.latestAuditData.preflight.missing_required + cnt
+    : cnt;
+}
+
 function _tabLabel(tab) {
-  const w = (tab.well || '').trim();
-  if (w && w.toLowerCase() !== 'aislado') {
-    const span = (tab.periodStart && tab.periodStart !== '00:00') ? (' · ' + tab.periodStart) : '';
-    return w + span;
-  }
+  const ct = (tab.customTitle || '').trim();
+  if (ct) return ct;
+  const span = (tab.periodStart && tab.periodEnd && !(tab.periodStart === '00:00' && tab.periodEnd === '24:00'))
+    ? (tab.periodStart + '–' + tab.periodEnd)
+    : '';
   const src = (tab.rawText || tab.polishedText || '').trim();
   if (src) {
-    const lines = src.split('\n').map((s) => s.trim()).filter((s) => s && !/^(pozo|fecha|equipo|operadora|fluido|d[ií]a)\s*:/i.test(s));
+    const lines = src.split('\n').map((s) => s.trim()).filter((s) => s && !/^(pozo|well|fecha|date|equipo|rig|operadora|operator|contratista|fluido|fluid|d[ií]a|day)\s*[:=]/i.test(s));
+    const dayM = src.match(/d[ií]a\s*[:=]\s*([^\n]{1,14})/i);
+    if (dayM) return 'Día ' + dayM[1].trim();
     const first = (lines[0] || src).replace(/^\d{1,2}:\d{2}\s*(?:-\s*\d{1,2}:\d{2})?\s*[:;\-]?\s*/, '');
-    return first.slice(0, 22) + (first.length > 22 ? '…' : '');
+    return first.slice(0, 20) + (first.length > 20 ? '…' : '');
   }
-  return 'Nueva nota';
+  if (span) return span;
+  return 'Reporte';
+}
+
+function _startInlineRename(targetEl, initialVal, onCommit) {
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.className = 'tab-rename-input';
+  inp.value = initialVal;
+  let finished = false;
+  const finish = (save) => {
+    if (finished) return;
+    finished = true;
+    const nextVal = inp.value.trim();
+    if (save && nextVal) onCommit(nextVal);
+    else renderTabsBar();
+  };
+  inp.onkeydown = (ev) => {
+    ev.stopPropagation();
+    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+    if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+  };
+  inp.onblur = () => finish(true);
+  inp.onclick = (ev) => ev.stopPropagation();
+  targetEl.replaceWith(inp);
+  inp.focus();
+  inp.select();
+}
+
+function renameWellGroup(oldKey, newName) {
+  const clean = _normWellName(newName);
+  workspaceTabs.forEach((t) => {
+    if (_wellGroupKey(t.well) === oldKey) t.well = clean;
+  });
+  const active = workspaceTabs.find((t) => t.id === activeTabId);
+  if (active && $('wellNameInput')) $('wellNameInput').value = active.well;
+  refreshWellContextBadge();
+  renderTabsBar();
+  saveTabsToStorage();
+  showToast('🏷️ Pozo renombrado a «' + clean + '».', 'success');
+}
+
+function renameReportTab(tabId, newTitle) {
+  const tab = workspaceTabs.find((t) => t.id === tabId);
+  if (!tab) return;
+  tab.customTitle = String(newTitle || '').trim();
+  renderTabsBar();
+  saveTabsToStorage();
+}
+
+function createNewWellGroup() {
+  const existing = new Set(_getWellGroups().map((g) => g.key));
+  let idx = 1;
+  let name = 'Pozo-' + idx;
+  while (existing.has(name.toLowerCase())) { idx++; name = 'Pozo-' + idx; }
+  createNewTab({ well: name, customTitle: 'Día 1' }, true);
+  // Abre inmediatamente el editor inline en la nueva pestaña de pozo
+  setTimeout(() => {
+    const elTitle = document.querySelector('.well-tab.active .tab-title');
+    if (elTitle) _startInlineRename(elTitle, name, (val) => renameWellGroup(name.toLowerCase(), val));
+  }, 40);
+}
+
+function closeWellGroup(wellKey, btn, e) {
+  if (e) e.stopPropagation();
+  const groupTabs = workspaceTabs.filter((t) => _wellGroupKey(t.well) === wellKey);
+  if (!groupTabs.length) return;
+  const hasContent = groupTabs.some((t) => {
+    if (t.id === activeTabId) {
+      return !!((($('rawTextInput') || {}).value || '').trim() || (($('polishedTextInput') || {}).value || '').trim() || (($('englishOutputBox') || {}).value || '').trim());
+    }
+    return !!((t.rawText || '').trim() || (t.polishedText || '').trim() || (t.englishText || '').trim());
+  });
+  const doClose = () => {
+    workspaceTabs = workspaceTabs.filter((t) => _wellGroupKey(t.well) !== wellKey);
+    if (!workspaceTabs.length) {
+      workspaceTabs = [_newEmptyTab()];
+      activeTabId = workspaceTabs[0].id;
+      applyTabState(workspaceTabs[0]);
+    } else if (!workspaceTabs.some((t) => t.id === activeTabId)) {
+      activeTabId = workspaceTabs[0].id;
+      applyTabState(workspaceTabs[0]);
+    }
+    renderTabsBar();
+    saveTabsToStorage();
+  };
+  if (hasContent && btn) {
+    _armConfirmButton(btn, '¿Borrar pozo?', doClose);
+    return;
+  }
+  doClose();
 }
 
 function saveTabsToStorage() {
   try {
-    localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify({ activeTabId, tabs: workspaceTabs }));
+    localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify({ version: 2, activeTabId, tabs: workspaceTabs }));
   } catch (e) {}
 }
 
@@ -3474,7 +3604,7 @@ function captureActiveTabState() {
   if (_restoringTab || !activeTabId) return;
   const tab = workspaceTabs.find((t) => t.id === activeTabId);
   if (!tab) return;
-  tab.well = ($('wellNameInput') || {}).value || 'Aislado';
+  tab.well = _normWellName(($('wellNameInput') || {}).value);
   tab.periodStart = ($('periodStartInput') || {}).value || '00:00';
   tab.periodEnd = ($('periodEndInput') || {}).value || '24:00';
   tab.auditMode = ($('auditModeSelect') || {}).value || 'auto';
@@ -3554,33 +3684,90 @@ function renderTabsBar() {
   const bar = $('tabsBar');
   if (!bar) return;
   bar.innerHTML = '';
-  workspaceTabs.forEach((tab) => {
-    const item = el('div', 'tab-item' + (tab.id === activeTabId ? ' active' : ''));
-    item.title = _tabLabel(tab);
-    item.onclick = () => { if (tab.id !== activeTabId) switchTab(tab.id); };
 
-    item.appendChild(el('span', 'tab-title', '📝 ' + _tabLabel(tab)));
-    const isDirty = !!((tab.rawText || '').trim() || (tab.polishedText || '').trim()) && (!tab.activeReportId || tab.box2Dirty);
-    if (isDirty) {
-      const dot = el('span', 'tab-dirty-dot', '●');
-      dot.title = 'Sin guardar en historial';
-      item.appendChild(dot);
+  const groups = _getWellGroups();
+  const activeTab = workspaceTabs.find((t) => t.id === activeTabId) || workspaceTabs[0];
+  const activeWellKey = activeTab ? _wellGroupKey(activeTab.well) : '';
+
+  // Nivel 1: Pestañas de Pozo
+  const wellsRow = el('div', 'wells-tabs-row');
+  groups.forEach((grp) => {
+    const isAct = grp.key === activeWellKey;
+    const isIso = grp.key === 'aislado';
+    const item = el('div', 'tab-item well-tab' + (isAct ? ' active' : '') + (isIso ? ' is-isolated' : ''));
+    item.title = 'Pozo: ' + grp.label + ' (' + grp.tabs.length + ' reporte(s)) · Doble clic para renombrar';
+    item.onclick = () => {
+      if (!isAct && grp.tabs[0]) switchTab(grp.tabs[0].id);
+    };
+
+    const titleEl = el('span', 'tab-title', (isIso ? '📝 ' : '🛢️ ') + grp.label);
+    titleEl.ondblclick = (e) => {
+      e.stopPropagation();
+      _startInlineRename(titleEl, grp.label, (val) => renameWellGroup(grp.key, val));
+    };
+    item.appendChild(titleEl);
+
+    if (grp.tabs.length > 1) {
+      item.appendChild(el('span', 'tab-count-badge', String(grp.tabs.length)));
     }
 
     const closeBtn = el('button', 'tab-close', '✕');
     closeBtn.type = 'button';
-    closeBtn.title = 'Cerrar pestaña';
-    closeBtn.onclick = (e) => closeTab(tab.id, closeBtn, e);
+    closeBtn.title = 'Cerrar pozo y sus reportes';
+    closeBtn.onclick = (e) => closeWellGroup(grp.key, closeBtn, e);
     item.appendChild(closeBtn);
 
-    bar.appendChild(item);
+    wellsRow.appendChild(item);
   });
 
-  const addBtn = el('button', 'tab-add-btn', '+ Nueva');
-  addBtn.type = 'button';
-  addBtn.title = 'Abrir una nueva pestaña de reporte o nota';
-  addBtn.onclick = () => createNewTab({}, true);
-  bar.appendChild(addBtn);
+  const addWellBtn = el('button', 'tab-add-btn', '+ Pozo');
+  addWellBtn.type = 'button';
+  addWellBtn.title = 'Crear una nueva pestaña de pozo';
+  addWellBtn.onclick = () => createNewWellGroup();
+  wellsRow.appendChild(addWellBtn);
+  bar.appendChild(wellsRow);
+
+  // Nivel 2: Subpestañas de Reportes del pozo activo
+  const activeGrp = groups.find((g) => g.key === activeWellKey) || groups[0];
+  if (activeGrp) {
+    const subRow = el('div', 'subtabs-row');
+    activeGrp.tabs.forEach((tab) => {
+      const isAct = tab.id === activeTabId;
+      const item = el('div', 'tab-item sub-tab' + (isAct ? ' active' : ''));
+      const label = _tabLabel(tab);
+      item.title = label + ' · Doble clic para renombrar';
+      item.onclick = () => { if (!isAct) switchTab(tab.id); };
+
+      const titleEl = el('span', 'tab-title', label);
+      titleEl.ondblclick = (e) => {
+        e.stopPropagation();
+        _startInlineRename(titleEl, label, (val) => renameReportTab(tab.id, val));
+      };
+      item.appendChild(titleEl);
+
+      const isDirty = !!((tab.rawText || '').trim() || (tab.polishedText || '').trim()) && (!tab.activeReportId || tab.box2Dirty);
+      if (isDirty) {
+        const dot = el('span', 'tab-dirty-dot', '●');
+        dot.title = 'Sin guardar en historial';
+        item.appendChild(dot);
+      }
+
+      const closeBtn = el('button', 'tab-close', '✕');
+      closeBtn.type = 'button';
+      closeBtn.title = 'Cerrar este reporte';
+      closeBtn.onclick = (e) => closeTab(tab.id, closeBtn, e);
+      item.appendChild(closeBtn);
+
+      subRow.appendChild(item);
+    });
+
+    const addRepBtn = el('button', 'tab-add-btn sub-add-btn', '+ Reporte');
+    addRepBtn.type = 'button';
+    addRepBtn.title = 'Agregar un nuevo reporte en ' + activeGrp.label;
+    addRepBtn.onclick = () => createNewTab({ well: activeGrp.label, customTitle: 'Día ' + (activeGrp.tabs.length + 1) }, true);
+    subRow.appendChild(addRepBtn);
+    bar.appendChild(subRow);
+  }
 }
 
 function switchTab(tabId) {
