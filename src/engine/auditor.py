@@ -344,25 +344,59 @@ def check_dates(text: str) -> List[Dict[str, Any]]:
 
 
 def check_pull_test_weights(text: str) -> List[Dict[str, Any]]:
-    """Valida coherencia física de pesos en pull test: PUW (arriba) >= SW (neutro) >= SOW (abajo)."""
+    """
+    Valida coherencia física de pesos en pull test:
+    - Por punto: PUW (arriba/up) >= SW (neutro/static) >= SOW (abajo/down).
+    - Serie multi-profundidad (formato largo o compacto `3,000 ft: 270 / 180 / 140 lb`):
+      1. Pendiente de peso neutro (lb / 1,000 ft) sospechosamente baja (< 22 lb/1,000 ft en >= 2,000 ft).
+      2. Caída puntual de SOW (>= 20 lb) al bajar de profundidad (fricción / dogleg / restricción).
+    """
     out: List[Dict[str, Any]] = []
-    rx_puw = re.compile(r"\b(?:arriba|puw|pick-?up(?:\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
-    rx_sw = re.compile(r"\b(?:neutro|sw|neutral(?:\s+string\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
-    rx_sow = re.compile(r"\b(?:abajo|sow|slack-?off(?:\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
+    rx_puw = re.compile(r"\b(?:arriba|up|puw|pick-?up(?:\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
+    rx_sw = re.compile(r"\b(?:neutro|static|sw|neutral(?:\s+string\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
+    rx_sow = re.compile(r"\b(?:abajo|down|sow|slack-?off(?:\s+weight)?)\s*[:=]?\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b", re.I)
+    rx_depth = re.compile(r"(\d{1,2}[,\s]?\d{3}|\d{3,5})(?:\.\d+)?\s*ft\b", re.I)
+    rx_compact = re.compile(
+        r"(\d{1,2}[,\s]?\d{3}|\d{3,5})(?:\.\d+)?\s*ft(?:\s*MD)?\s*[:\-–]\s*(\d+(?:[.,]\d+)?)\s*/\s*(\d+(?:[.,]\d+)?)\s*/\s*(\d+(?:[.,]\d+)?)\s*(k?lbs?|lb)?\b",
+        re.I,
+    )
 
-    def _to_lb(m: Optional[re.Match]) -> Optional[float]:
-        if not m:
-            return None
-        val = float(m.group(1).replace(",", ""))
-        unit = (m.group(2) or "lb").lower()
+    def _to_lb_val(raw_val: str, unit_raw: Optional[str]) -> float:
+        val = float(raw_val.replace(",", ""))
+        unit = (unit_raw or "lb").lower()
         return val * 1000.0 if unit.startswith("k") else val
 
+    def _to_lb(m: Optional[re.Match]) -> Optional[float]:
+        return _to_lb_val(m.group(1), m.group(2)) if m else None
+
+    def _to_depth(raw_d: str) -> float:
+        return float(re.sub(r"[,\s]", "", raw_d))
+
+    series: List[Tuple[float, Optional[float], Optional[float], Optional[float], int]] = []
+
     for idx, line in enumerate(text.splitlines(), 1):
-        puw = _to_lb(rx_puw.search(line))
-        sw = _to_lb(rx_sw.search(line))
-        sow = _to_lb(rx_sow.search(line))
-        if sum(x is not None for x in (puw, sw, sow)) < 2:
-            continue
+        puw: Optional[float] = None
+        sw: Optional[float] = None
+        sow: Optional[float] = None
+        depth_ft: Optional[float] = None
+
+        cm = rx_compact.search(line)
+        if cm:
+            depth_ft = _to_depth(cm.group(1))
+            unit = cm.group(5) or "lb"
+            puw = _to_lb_val(cm.group(2), unit)
+            sw = _to_lb_val(cm.group(3), unit)
+            sow = _to_lb_val(cm.group(4), unit)
+        else:
+            puw = _to_lb(rx_puw.search(line))
+            sw = _to_lb(rx_sw.search(line))
+            sow = _to_lb(rx_sow.search(line))
+            if sum(x is not None for x in (puw, sw, sow)) < 2:
+                continue
+            dm = rx_depth.search(line)
+            if dm:
+                depth_ft = _to_depth(dm.group(1))
+
         anomalies = []
         if puw is not None and sw is not None and puw < sw:
             anomalies.append(f"PUW ({puw:g} lb) < Neutro/SW ({sw:g} lb)")
@@ -382,6 +416,82 @@ def check_pull_test_weights(text: str) -> List[Dict[str, Any]]:
                 suggestion="Verifique si invirtió los valores de peso subiendo (PUW), neutro (SW) y bajando (SOW).",
                 op="SLICKLINE",
             ))
+
+        if depth_ft is not None and any(x is not None for x in (puw, sw, sow)):
+            series.append((depth_ft, puw, sw, sow, idx))
+
+    # Análisis multi-profundidad (solo lecturas en lb, rango slickline < 5,000 lb)
+    if len(series) >= 3:
+        series_sorted = sorted(series, key=lambda r: r[0])
+        sw_pts = [(d, sw, ln) for d, _puw, sw, _sow, ln in series_sorted if sw is not None and sw < 5000]
+        if len(sw_pts) >= 2:
+            d0, sw0, ln0 = sw_pts[0]
+            d1, sw1, _ln1 = sw_pts[-1]
+            span_kft = (d1 - d0) / 1000.0
+            if span_kft >= 2.0:
+                slope = (sw1 - sw0) / span_kft
+                if 0 < slope < 22.0:
+                    out.append(_finding(
+                        "slickline",
+                        "info",
+                        "ℹ️ PENDIENTE NEUTRA BAJA (PULL TEST)",
+                        f"El peso neutro solo aumenta {slope:.1f} lb/1,000 ft entre {d0:,.0f} y {d1:,.0f} ft ({sw0:g} → {sw1:g} lb; referencia típica alambre 0.108\"–0.125\" flotado: ~26–36 lb/1,000 ft).",
+                        evidence_line=ln0,
+                        standard="API Spec 9A / Indicador Martin Decker",
+                        suggestion="Verificar cero y calibración del indicador de peso, ángulo de polea o alta desviación del pozo (anotar observación en Caja 3 o al pie del turno).",
+                        op="SLICKLINE",
+                    ))
+
+        sow_pts = [(d, sow, ln) for d, _puw, _sw, sow, ln in series_sorted if sow is not None and sow < 5000]
+        for i in range(1, len(sow_pts)):
+            dp, sp, _lnp = sow_pts[i - 1]
+            dc, sc, lnc = sow_pts[i]
+            if dc > dp and (sp - sc) >= 20.0:
+                out.append(_finding(
+                    "slickline",
+                    "warning",
+                    "⚠️ CAÍDA PUNTUAL DE SOW (ARRASTRE)",
+                    f"Al bajar de {dp:,.0f} ft ({sp:g} lb) a {dc:,.0f} ft ({sc:g} lb), el peso bajando (SOW) cayó {sp - sc:g} lb en vez de aumentar.",
+                    evidence_line=lnc,
+                    standard="Mecánica de sarta / Slickline",
+                    suggestion=f"Posible fricción puntual, dogleg o restricción (ej. parafina) cerca de {dc:,.0f} ft MD; verificar en carrera de repaso.",
+                    op="SLICKLINE",
+                ))
+    return out
+
+
+def check_gross_run_speed(text: str) -> List[Dict[str, Any]]:
+    """Calcula duración (hr) y velocidad bruta (ft/hr y ft/min) en corridas RIH/POOH con rango horario."""
+    out: List[Dict[str, Any]] = []
+    if not text or re.search(r"ft/(?:hr|h|min)", text, re.I):
+        return out
+    rx_blk = re.compile(
+        r"^\s*(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})[^\n]{0,160}?\b(RIH|POOH|corri[oó]|baj[oó]|sac[oó])\b[^\n]{0,180}?(?:desde\s+(?:superficie|(\d{1,2}[,\s]?\d{3}|\d{3,5})\s*ft))?[^\n]{0,80}?hasta\s+(\d{1,2}[,\s]?\d{3}|\d{3,5})\s*ft",
+        re.I | re.M,
+    )
+    for m in rx_blk.finditer(text):
+        h1, m1, h2, m2 = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        dur_min = (h2 * 60 + m2) - (h1 * 60 + m1)
+        if dur_min <= 0 or dur_min > 12 * 60:
+            continue
+        start_ft = float(re.sub(r"[,\s]", "", m.group(6))) if m.group(6) else 0.0
+        end_ft = float(re.sub(r"[,\s]", "", m.group(7)))
+        dist = abs(end_ft - start_ft)
+        if dist < 500:
+            continue
+        dur_hr = dur_min / 60.0
+        ft_hr = dist / dur_hr
+        ft_min = dist / dur_min
+        line = text.count("\n", 0, m.start()) + 1
+        out.append(_finding(
+            "tally",
+            "info",
+            "ℹ️ VELOCIDAD BRUTA CALCULADA",
+            f"Tramo {dist:,.0f} ft en {dur_hr:.2f} hr ({m.group(1)}:{m.group(2)}–{m.group(3)}:{m.group(4)}) → velocidad bruta: {ft_hr:,.0f} ft/hr ({ft_min:.0f} ft/min).",
+            evidence_line=line,
+            standard="Cálculo automático de viaje",
+            suggestion=f"Puedes incluir «({dur_hr:g} hr · vel. bruta: {ft_hr:,.0f} ft/hr / {ft_min:.0f} ft/min)» si aplica.",
+        ))
     return out
 
 
@@ -953,6 +1063,8 @@ def run_audit(
     # -- consistencia interna (pretensión vs torque, calibres, ppg) ------
     for f_cons in check_internal_consistency(corrected):
         findings.append(f_cons)
+    for f_spd in check_gross_run_speed(corrected):
+        findings.append(f_spd)
 
     # -- filtro y enriquecimiento con reglas aprendidas del ingeniero -----
     final_op = discipline_override or (comp["ops_detected"][0] if comp["ops_detected"] else primary_op)

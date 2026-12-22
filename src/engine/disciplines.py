@@ -15,7 +15,9 @@ DISCIPLINES: Dict[str, Dict[str, Any]] = {
             "- Exige calibre y metalurgia de alambre (ej. 0.125\" IPS/EIPS, 316L, Incoloy) y su límite seguro <= 60% MBL (0.125\" IPS ~1,676 lb de 2,794 lb).\n"
             "- Verifica prueba física del alambre (torsion test para carbono, wrap test >= 8 vueltas para inoxidable/aleación), corte preventivo (~5 ft) y pull test del rope socket.\n"
             "- Verifica PCE: Tree Connection, Pump-In/QTS, Wireline BOP, Lubricadores (longitud > longitud BHA), Stuffing Box/Packoff; válvulas de árbol cerradas y prueba en baja (250-350 psi) + alta (x min, 0 caída).\n"
-            "- Verifica sarta (rope socket, swivel, stem, knuckle joint, spang/hydraulic jars, pulling/shifting tool, gauge ring, LIB, bailer), velocidades de corrida (ft/min), pesos en Martin Decker y ciclos de martilleo/shear pin."
+            "- Verifica sarta (rope socket, swivel, stem, knuckle joint, spang/hydraulic jars, pulling/shifting tool, gauge ring, paraffin cutter, LIB, bailer), velocidades de corrida (ft/hr y ft/min), pesos en Martin Decker y ciclos de martilleo/shear pin.\n"
+            "- CONSERVA SIEMPRE el tipo exacto de herramienta (ej. 'paraffin cutter 7.25\"', nunca lo acortes a solo '7.25\"').\n"
+            "- Para series de Pull Test multi-profundidad usa formato compacto: `Pull tests (PUW / SW / SOW):` seguido de `3,000 ft: 270 / 180 / 140 lb` por línea, dejando cualquier observación técnica (cero/ángulo de polea o caída de SOW) en `agent_findings` (Caja 3) y no dentro del texto limpio del reporte."
         ),
         "translator_glossary": (
             "Slickline IADC terms: Rigged up Slickline unit, 0.125\" IPS/EIPS wire, torsion/wrap/pull test, wire cut, rope socket knot, "

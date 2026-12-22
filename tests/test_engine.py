@@ -431,4 +431,34 @@ def test_internal_consistency_checks():
     assert not any("DENSIDAD DE FLUIDO" in x["badge"] for x in f4)
 
 
+def test_pull_test_series_slope_sow_dip_and_gross_speed():
+    from src.engine.auditor import check_gross_run_speed, check_pull_test_weights
+
+    report = (
+        '18:00 - 19:30: Realizó RIH del BHA #1 (paraffin cutter 7.25") para calibrar pozo; corrió desde superficie hasta 10,800 ft. Realizó pull test:\n'
+        "- A 3,000 ft: up 270 lb / neutral 180 lb / down 140 lb.\n"
+        "- A 6,000 ft: up 340 lb / neutral 200 lb / down 100 lb.\n"
+        "- A 8,000 ft: up 400 lb / neutral 230 lb / down 150 lb.\n"
+        "- A 10,000 ft: up 470 lb / neutral 260 lb / down 160 lb.\n"
+        "- A 10,650 ft: up 490 lb / neutral 300 lb / down 180 lb.\n"
+        "- A 10,800 ft: up 500 lb / neutral 310 lb / down 200 lb."
+    )
+    pt = check_pull_test_weights(report)
+    assert any("PENDIENTE NEUTRA BAJA" in f["badge"] for f in pt)
+    assert any("CAÍDA PUNTUAL DE SOW" in f["badge"] and "6,000" in f["message"] for f in pt)
+
+    spd = check_gross_run_speed(report)
+    assert any("7,200 ft/hr" in f["message"] and "120 ft/min" in f["message"] for f in spd)
+
+    # Compact tabular format also supported
+    compact = (
+        "Pull tests (PUW / SW / SOW):\n"
+        "3,000 ft: 270 / 180 / 140 lb\n"
+        "6,000 ft: 340 / 200 / 100 lb\n"
+        "8,000 ft: 400 / 230 / 150 lb"
+    )
+    pt_c = check_pull_test_weights(compact)
+    assert any("CAÍDA PUNTUAL DE SOW" in f["badge"] for f in pt_c)
+
+
 
