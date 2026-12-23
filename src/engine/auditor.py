@@ -29,6 +29,18 @@ from src.engine.period import (
 )
 from src.engine.store import extract_well_state_from_text, get_well_state, upsert_well_state
 from src.engine.text_rules import TYPO_RULES, VAGUE_PHRASES, normalize_field_contractions, spanish_residue
+from src.engine.engineering_checks import (
+    check_balanced_plug,
+    check_decimal_commas,
+    check_emi_tally,
+    check_fill_up_balance,
+    check_koomey,
+    check_low_test_restart,
+    check_megger_bands_thermal,
+    check_plug_min_length,
+    check_trip_speed_units,
+)
+from src.engine.time_breakdown import build_time_breakdown, check_pjsm_coherence
 
 PROFILES_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "data", "well_profiles.json")
 
@@ -1209,12 +1221,16 @@ def run_audit(
     corrected = normalize_field_contractions(corrected, mode="es_compact")
 
     # -- verificaciones sobre el texto corregido --------------------------
+    well_prof = load_well_profile(effective_well) if not is_isolated_well else None
     checks = [
+        check_decimal_commas(corrected),
         check_cement_thickness(corrected),
         check_tally_progress(corrected),
         check_rig_move(corrected),
         check_units(corrected),
         check_pressure_tests(corrected),
+        check_low_test_restart(corrected),
+        check_koomey(corrected),
         check_dates(corrected),
         check_sacks(corrected),
         check_vague(corrected),
@@ -1222,6 +1238,11 @@ def run_audit(
         check_slickline(corrected),
         check_pull_test_weights(corrected),
         check_esp_and_sensors(corrected, "" if is_isolated_well else effective_well),
+        check_megger_bands_thermal(corrected),
+        check_balanced_plug(corrected, well_prof),
+        check_plug_min_length(corrected, well_prof),
+        check_trip_speed_units(corrected),
+        check_emi_tally(corrected),
         check_terminology_and_structure(corrected),
         check_buoyancy_context(corrected, "" if is_isolated_well else effective_well),
     ]
@@ -1237,6 +1258,7 @@ def run_audit(
 
     # -- completitud + continuidad del pozo ------------------------------
     prior_state = get_well_state(effective_well) if (use_well_state and not is_isolated_well) else None
+    time_breakdown = None
     if is_fragment:
         frag_blocks = extract_paragraph_blocks(corrected) or extract_paragraph_blocks(raw_text)
         events_for_completeness = [{
@@ -1259,6 +1281,10 @@ def run_audit(
         base = period_fixed if period_fixed.events else period
         findings.extend(check_block_depth_continuity(base.events))
         findings.extend(check_event_stop_timestamps(base.events))
+        findings.extend(check_fill_up_balance(base.events, corrected, well_prof))
+        findings.extend(check_pjsm_coherence(base.events))
+        win_h = max(0.0, (base.window_end - base.window_start) / 60.0) if hasattr(base, "window_end") else None
+        time_breakdown = build_time_breakdown(base.events, corrected, window_hours=win_h, profile=well_prof)
         events_for_completeness = [{
             "id": e.idx, "from": e.start, "to": e.end, "text": e.text, "line": e.line_start + 1,
         } for e in base.events]
@@ -1381,4 +1407,5 @@ def run_audit(
         "ai_status": ai_status,
         "preflight": preflight,
         "well_state": updated_state,
+        "time_breakdown": time_breakdown,
     }

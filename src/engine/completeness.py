@@ -169,8 +169,9 @@ OPS: Dict[str, Dict[str, Any]] = {
     },
     "BOP_TEST": {
         "label": "Prueba de BOP / preventoras",
-        "detect": [r"prueba\s+de\s+(?:bop|anular|preventor|pipe\s*rams?|blind\s*rams?|shear\s*rams?)",
-                   r"preventoras?", r"bop\s+stack", r"\bchoke\s+manifold\b"],
+        "detect": [r"prueba\s+(?:de\s+)?(?:bop|anular|preventor|pipe\s*rams?|blind\s*rams?|shear\s*rams?)",
+                   r"prob[oó]\s+(?:el\s+|la\s+|los\s+)?(?:bop|anular|preventor|arietes)",
+                   r"preventoras?", r"bop\s+stack", r"\bchoke\s+manifold\b", r"\bkoomey\b"],
         "fields": [
             {"key": "componente", "label": "Componente probado (anular/arietes/blind/manifold)", "short": "componente",
              "priority": "requerido",

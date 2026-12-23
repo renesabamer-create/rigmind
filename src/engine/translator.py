@@ -5,7 +5,7 @@ import json
 from collections import Counter
 from typing import Dict, Any, Tuple, List, Optional
 
-from src.engine.disciplines import get_discipline_profile
+from src.engine.disciplines import build_playbook_block, get_discipline_profile
 from src.engine.llm_network import execute_llm_request, execute_groq_chat, execute_openrouter_chat, detect_provider
 from src.engine.learning_memory import (
     format_rules_for_prompt,
@@ -15,6 +15,7 @@ from src.engine.learning_memory import (
 from src.engine.text_rules import (
     ACRONYMS,
     GLOSSARY,
+    check_prohibited_en_terms,
     extract_number_units,
     normalize_field_contractions,
     spanish_residue,
@@ -537,6 +538,7 @@ def audit_translation_qaqc(english_text: str, spanish_text: str = "") -> Dict[st
     """
     body = _translated_body(english_text)
     residues = spanish_residue(body)
+    prohibited_hits = check_prohibited_en_terms(body)
 
     es_pairs = extract_number_units(spanish_text)
     en_pairs = extract_number_units(body)
@@ -577,7 +579,15 @@ def audit_translation_qaqc(english_text: str, spanish_text: str = "") -> Dict[st
             "message": "El español menciona operaciones cuya sigla IADC falta en inglés: " + ", ".join(missing_acronyms) + ".",
             "suggestion": "Use " + ", ".join(missing_acronyms) + " en la narrativa inglesa.",
         })
-    if not residues and not missing_pairs:
+    if prohibited_hits:
+        shown = "; ".join(f"«{f}» → «{r}»" for f, r in prohibited_hits[:6])
+        findings.append({
+            "agent": "translation-qaqc", "severity": "warning",
+            "badge": "🟠 TÉRMINOS NO ESTÁNDAR / SPANGLISH",
+            "message": f"Se detectaron calcos o términos prohibidos por el estándar IADC/SPE: {shown}.",
+            "suggestion": "Reemplácelos por la forma estándar indicada antes de emitir el DOR.",
+        })
+    if not residues and not missing_pairs and not prohibited_hits:
         findings.append({
             "agent": "translation-qaqc", "severity": "success",
             "badge": "🟢 TRADUCCIÓN VERIFICADA",
@@ -648,7 +658,7 @@ def _translation_user_prompt(
                 + "\n---\n".join(blocks)
                 + "\n\n"
             )
-    prof = get_discipline_profile(discipline)
+    focus = build_playbook_block(discipline, text, lang="en", limit=3)
     style_note = (
         "OUTPUT STYLE: Clear technical SPE narrative sentences preserving standard oilfield acronyms and exact measurements. "
         "Expand shorthand like Qiny/Piny/Long/arriba-neutro-abajo into clear terms (injection rate (Qinj), injection pressure (Pinj), length, pick-up weight / neutral string weight / slack-off weight)."
@@ -657,7 +667,7 @@ def _translation_user_prompt(
              "Convert informal Spanish shorthand to compact standard SPE/IADC acronyms: Qiny->Qinj, Piny->Pinj, Pcab->THP, Pan->CHP, Pfon->BHP, Long->L, Prof->MD, arriba/neutro/abajo->PUW/SW/SOW."
     )
     return (
-        f"DISCIPLINE FOCUS ({prof['label']}):\n{prof['translator_glossary']}\n"
+        f"{focus}\n"
         f"{style_note}\n\n"
         f"{rules_block}"
         f"{ex_block}Translate these Spanish operational notes for Well '{well_name}':\n\n{text}"

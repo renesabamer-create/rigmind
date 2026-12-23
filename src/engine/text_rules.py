@@ -18,6 +18,7 @@ from typing import Dict, List, Tuple
 #    se usa para verificar que la traducción conserve las siglas.
 # ---------------------------------------------------------------------------
 GLOSSARY: List[Tuple[str, str]] = [
+    ("toma de alimentos", "crew meal and rest break"),
     ("personal toma de alimentos y descanso", "crew meal and rest break"),
     ("personal tomando alimentos", "crew meal break"),
     ("reunión preoperacional", "pre-job safety meeting (PJSM)"),
@@ -151,6 +152,13 @@ GLOSSARY: List[Tuple[str, str]] = [
     ("profundidad", "depth"),
     ("velocidad", "speed"),
     ("arrastre", "drag"),
+    ("tensionar vientos de torre", "pretensioned mast guy wires (API RP 4G)"),
+    ("vientos de torre", "mast guy wires"),
+    ("cuello de pesca od", "fishing neck OD (F/N OD)"),
+    ("testigos de cemento", "surface witness cement samples"),
+    ("carta bartón", "Barton circular pressure chart recorder"),
+    ("direct circulation", "forward circulation"),
+    ("electromagnetic die", "wellhead EMI scan"),
     ("cota", "depth (MD)"),
 ]
 
@@ -351,6 +359,34 @@ def normalize_field_contractions(text: str, mode: str = "es_compact") -> str:
     for pat, repl in subs:
         out = re.sub(pat, repl, out, flags=re.IGNORECASE)
     return out
+
+
+# Términos en inglés prohibidos o Spanglish (v3 Gate 1/2) para verificar salida EN
+PROHIBITED_EN_TERMS: List[Tuple[str, str]] = [
+    (r"\bdirect\s+circulation\b", "forward circulation"),
+    (r"\belectromagnetic\s+die\b", "wellhead EMI scan"),
+    (r"\btoma\s+of\s+alimentos\b", "crew meal and rest break"),
+    (r"\bcorte\s+of\s+cable\b", "cut ESP power cable"),
+    (r"\bconexiones\s+of\s+l[ií]neas\b", "plumbed surface lines"),
+    (r"\bover\s*-?\s*coupling\s+protector\s+tests?\b", "cross-coupling cable protector fit test"),
+    (r"\bguide\s+wheel\b", "ESP cable sheave"),
+    (r"\b(?:torque|torqued)\b[^.\n]{0,30}\bguy\s+wires?\b", "pretensioned guy wires (lb/klb, API RP 4G)"),
+    (r"\bguy\s+wires?\b[^.\n]{0,30}\b(?:torque|torqued)\b", "pretensioned guy wires (lb/klb, API RP 4G)"),
+]
+
+
+def check_prohibited_en_terms(text: str) -> List[Tuple[str, str]]:
+    """Devuelve [(término encontrado, reemplazo recomendado)] en un texto en inglés."""
+    hits: List[Tuple[str, str]] = []
+    seen = set()
+    for pat, repl in PROHIBITED_EN_TERMS:
+        m = re.search(pat, text or "", re.IGNORECASE)
+        if m:
+            found = re.sub(r"\s+", " ", m.group(0)).strip()
+            if found.lower() not in seen:
+                seen.add(found.lower())
+                hits.append((found, repl))
+    return hits
 
 
 def spanish_residue(text: str) -> List[str]:

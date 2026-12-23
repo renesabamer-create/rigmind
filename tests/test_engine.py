@@ -505,4 +505,151 @@ def test_v2_esp_sensors_and_terminology_checks():
     assert any("FLOTACIÓN" in f["badge"] and "0.8718" in f["message"] for f in f_bf)
 
 
+# --------------------------------------------------------------------------
+# Mejoras v3: multi-disciplina, P1, P2 y tabla por fase / PJSM
+# --------------------------------------------------------------------------
+def test_v3_multidiscipline_stack_and_bop_detect():
+    from src.engine.disciplines import build_playbook_block, get_discipline_stack
+
+    txt = (
+        "08:00 - 10:00: RIH ESP con cable y sensor Phoenix, megger FT 2.5 GOhm. "
+        "10:00 - 11:00: Prueba BOP en baja 300 psi x 5 min, koomey ok."
+    )
+    stack = get_discipline_stack("ESP", txt, limit=3)
+    codes = [p["code"] for p in stack]
+    assert "ESP" in codes
+    assert "BOP_TEST" in codes
+    block = build_playbook_block("ESP", txt, lang="es", limit=3)
+    assert "Disciplina principal" in block and "Disciplina secundaria" in block
+
+
+def test_v3_decimal_commas_never_break_thousands():
+    from src.engine.engineering_checks import check_decimal_commas
+
+    txt = "Fluido 9,2 ppg a 5,400 ft MD, factor 0,9965. Densidad rara 9,200 ppg."
+    findings = check_decimal_commas(txt)
+    fixes = {f["autofix"]["old"]: f["autofix"]["new"] for f in findings if f.get("autofix")}
+    assert fixes.get("9,2 ppg") == "9.2 ppg"
+    assert fixes.get("0,9965") == "0.9965"
+    assert "5,400" not in fixes  # separador de miles intacto
+    assert any(f["severity"] == "warning" and "AMBIGUA" in f["badge"] for f in findings)
+
+
+def test_v3_low_test_restart_and_koomey():
+    from src.engine.engineering_checks import check_koomey, check_low_test_restart
+
+    f1 = check_low_test_restart("Prueba en baja a 600 psi x 5 min sin caída.")
+    assert any("500 PSI" in f["badge"] for f in f1)
+    f2 = check_low_test_restart("Prueba en baja a 600 psi; purgó a 0 psi y reinició en 300 psi x 5 min.")
+    assert f2 == []
+
+    fk1 = check_koomey("Acumulador Koomey: recarga de bombas en 18 min. Cierre de pipe rams en 35 s.")
+    badges = [f["badge"] for f in fk1]
+    assert any("RECARGA DEL KOOMEY" in b for b in badges)
+    assert any("TIEMPO DE CIERRE" in b for b in badges)
+
+    fk2 = check_koomey("Koomey: una bomba fuera de servicio, recarga en 25 min. Cierre de arietes en 24 s.")
+    assert fk2 == []
+
+
+def test_v3_fill_up_balance():
+    from src.engine.engineering_checks import check_fill_up_balance
+
+    prof = {"production_tubing": '3-1/2" 9.3# N-80 EUE'}
+    rep_low = parse_period("08:00 - 10:00: POOH desde 5000 ft hasta 2000 ft. Llenó trip tank con 3 bbl.", "08:00", "10:00")
+    f_low = check_fill_up_balance(rep_low.events, rep_low.events[0].text, prof)
+    assert any(f["severity"] == "critical" and "LLENADO INSUFICIENTE" in f["badge"] for f in f_low)
+
+    rep_ok = parse_period("08:00 - 10:00: POOH desde 5000 ft hasta 2000 ft. Llenó trip tank con 10 bbl.", "08:00", "10:00")
+    f_ok = check_fill_up_balance(rep_ok.events, rep_ok.events[0].text, prof)
+    assert any(f["severity"] == "success" and "COHERENTE" in f["badge"] for f in f_ok)
+
+
+def test_v3_balanced_plug_and_min_length():
+    from src.engine.engineering_checks import check_balanced_plug, check_plug_min_length
+
+    prof = {
+        "production_tubing": '3-1/2" 9.3# N-80 EUE',
+        "casing_string": 'Casing 7" 26# L-80 EUE',
+        "pna_standard": "Programa Operadora",
+        "min_plug_ft": 200,
+    }
+    # Con 16 bbl en 7" 26# / 3-1/2" 9.3#, h_bal ~ 456 ft, V_disp ~ (5720-456)*0.00870 ~ 45.8 bbl
+    over = "Tapón de cemento de 5720 ft a 5331 ft, 16 bbl de lechada 15.8 ppg. Desplazó con 50 bbl."
+    f_over = check_balanced_plug(over, prof)
+    assert any(f["severity"] == "critical" and "SOBREDESPLAZADO" in f["badge"] for f in f_over)
+
+    ok_txt = "Tapón de cemento de 5720 ft a 5331 ft, 16 bbl de lechada 15.8 ppg. Desplazó con 45.5 bbl."
+    f_ok = check_balanced_plug(ok_txt, prof)
+    assert any(f["severity"] == "success" and "BALANCEADO" in f["badge"] for f in f_ok)
+
+    short_txt = "Tapón de cemento de 5720 ft a 5600 ft, 5 bbl de lechada 15.8 ppg."
+    f_short = check_plug_min_length(short_txt, prof)
+    assert any("MÁS CORTO" in f["badge"] for f in f_short)
+
+
+def test_v3_megger_bands_and_thermal_decay():
+    from src.engine.engineering_checks import check_megger_bands_thermal
+
+    txt_ok = (
+        "Megger F-T: 4.7 GOhm @ 24 °C.\n"
+        "Megger F-T: 1.9 GOhm @ 40 °C."
+    )
+    f_ok = check_megger_bands_thermal(txt_ok)
+    assert any(f["severity"] == "info" and "TEMPERATURA" in f["badge"] for f in f_ok)
+    assert not any(f["severity"] in ("warning", "critical") for f in f_ok)
+
+    txt_bad = (
+        "Megger F-T: 500 MOhm @ 20 °C.\n"
+        "Megger F-T: 50 MOhm @ 30 °C."
+    )
+    f_bad = check_megger_bands_thermal(txt_bad)
+    assert any("DEGRADADO" in f["badge"] for f in f_bad)
+    assert any("MAYOR QUE LA TÉRMICA" in f["badge"] for f in f_bad)
+
+
+def test_v3_trip_speed_units_and_emi_tally():
+    from src.engine.engineering_checks import check_emi_tally, check_trip_speed_units
+
+    f_spd = check_trip_speed_units("POOH en sencillos a 8 std/hr.")
+    assert any("UNIDAD DE VELOCIDAD" in f["badge"] for f in f_spd)
+
+    f_emi = check_emi_tally("EMI acumulado: total 50 jtas (Clase I: 30, Clase II: 10, Reparables: 4, Chatarra: 3).")
+    assert any("EMI NO CUADRA" in f["badge"] for f in f_emi)
+
+
+def test_v3_time_breakdown_and_pjsm_coherence():
+    from src.engine.time_breakdown import build_time_breakdown, check_pjsm_coherence
+
+    txt = (
+        "07:00 - 08:00: PJSM para POOH en sencillos.\n"
+        "08:00 - 11:00: RIH completamiento ESP con cable.\n"
+        "11:00 - 12:00: Personal tomando alimentos.\n"
+        "12:00 - 14:00: NPT por tormenta eléctrica N-III.\n"
+        "14:00 - 15:00: NPT falla de la unidad de slickline."
+    )
+    rep = parse_period(txt, "07:00", "15:00")
+    tb = build_time_breakdown(rep.events, txt, window_hours=8.0)
+    by_code = {r["code"]: r["hours"] for r in tb["rows"]}
+    assert by_code["CREW"] == 1.0
+    assert by_code["NPT-WTR"] == 2.0
+    assert by_code["NPT-3P"] == 1.0
+    assert tb["npt_hours"] == 3.0
+    assert tb["productive_hours"] == 4.0
+    assert tb["efficiency_pct"] == 50.0
+
+    pjsm = check_pjsm_coherence(rep.events)
+    assert any("PJSM NO COINCIDE" in f["badge"] for f in pjsm)
+
+
+def test_v3_prohibited_en_terms_detected():
+    res = audit_translation_qaqc(
+        "Performed direct circulation w/ 50 bbl @ 3 bpm and wellhead electromagnetic die.",
+        "Realizó circulación en directa con 50 bbl a 3 bpm y dado electromagnético.",
+    )
+    assert any("NO ESTÁNDAR" in f["badge"] for f in res["findings"])
+    assert any("forward circulation" in f["message"] for f in res["findings"])
+
+
+
 

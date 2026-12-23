@@ -34,6 +34,9 @@ RigMind es un asistente técnico para reportes operacionales de **intervención 
 | `src/engine/llm_network.py` | Cliente HTTP/SSL unificado multi-proveedor (`execute_llm_request`, `detect_provider`, `test_ai_provider_connection`). | Solo stdlib (+ `certifi` opcional) |
 | `src/engine/store.py` | Persistencia SQLite (`reports` y `well_state` para continuidad entre lapsos). | `sqlite3` (stdlib) |
 | `src/engine/learning_memory.py` | Ejemplos dorados aprobados (`data/learning_memory.json`) y selector `select_relevant_examples()` para few-shot dinámico. | Solo stdlib |
+| `src/engine/disciplines.py` | Playbooks v3 destilados y `get_discipline_stack()` / `build_playbook_block()` (1–3 disciplinas activas por turno). | Solo stdlib |
+| `src/engine/engineering_checks.py` | Chequeos deterministas v3: comas decimales seguras, baja > 500 psi, Koomey (15/30 min, cierre 30/45 s), balance de llenado, tapón balanceado (`h_bal`), longitud mínima configurable, Megger F-T y decaimiento térmico, unidades de velocidad e inventario EMI. | Solo stdlib |
+| `src/engine/time_breakdown.py` | Distribución de tiempos por código de fase (incluye `NPT-3P`, `CREW`), eficiencia operativa y coherencia del `PJSM`. | Solo stdlib |
 | `src/engine/export.py` | Generación opcional de `.docx` y `.xlsx`. | `python-docx`, `openpyxl` |
 
 ---
@@ -79,21 +82,20 @@ Todo hallazgo sigue una estructura uniforme y trazable:
 
 ---
 
-## 5. Los 12 Agentes Especialistas (`.agents/agents/*.md`)
+## 5. Los 10 Agentes Especialistas (`.agents/agents/*.md`, arquitectura v3)
 
-Si la otra app usa Antigravity y desea invocarlos como subagentes nativos, copie la carpeta `.agents/agents/` a la raíz del proyecto destino:
+Si la otra app usa Antigravity y desea invocarlos como subagentes nativos, copie la carpeta `.agents/agents/` a la raíz del proyecto destino (los retirados quedaron en `.agents/archive/`):
 
-1. `lead-intervention-director`: Orquestador general, clasificación de dominio operacional y auditoría integral.
-2. `tally-mechanics-engineer`: Tubulares, BHA, cotas, velocidades (`jts/h`, `ft/h`), `PUW/SOW/ROTW/drag`, molienda.
-3. `well-control-pna-specialist`: Fluidos, densidades (`ppg`), volumen de desplazamiento, tapones balanceados, `WOC`, estimulación.
-4. `well-integrity-bop-specialist`: Pruebas BOP/PCE (API 53, baja `250–350 psi`, alta vs MASP/rating, tiempos, Koomey).
-5. `pna-barrier-certifier`: Barreras permanentes (NORSOK D-010 / API RP 96), `HMBP/CIBP`, `TOC` con peso, carta Barton.
-6. `artificial-lift-systems-specialist` & `esp-artificial-lift-specialist`: Sistemas BES/ESP, cable `MLE`, `overcouplings`, pruebas Megger (`FF/FT`), PCP, Gas Lift, varillas.
-7. `conveyance-pce-specialist`: Wireline, Slickline, Coiled Tubing, `CCL`, perforación (`TCP/WL`), lubricador.
-8. `rig-move-logistics-specialist`: Movilización (`R/D`, `R/M`, `R/U`), conciliación de cargas, transición de tarifas y recibo de equipo.
-9. `hse-npt-compliance-auditor`: Clasificación de `NPT` (clima, espera, falla), `PJSM`, `JSA`, químicos e incidentes.
-10. `oilfield-translator-editor`: Conversión ES→EN técnico petrolero con siglas IADC/SPE y cero Spanglish.
-11. `iadc-translation-qaqc-auditor`: Auditoría estricta post-traducción (paridad numérica, cero omisiones, terminología estándar).
+1. `lead-intervention-director`: Orquestador general, auditoría por lapso configurable, cero invención y compilación del DOR.
+2. `tally-mechanics-engineer`: Tubulares, BHA, cotas, velocidades (`jts/h`, `std/h`, `ft/h`), `PUW/SW/SOW`, 3D Johancsik, EMI y molienda.
+3. `well-control-pna-specialist`: Fluidos, densidades (`ppg`), tapones balanceados (`h_bal`), `WOC`, estimulación y barreras P&A (NORSOK D-010 / ANH / operadora; absorbe `pna-barrier-certifier`).
+4. `well-integrity-bop-specialist`: Pruebas BOP/PCE (API 53 inicial/subsecuente, baja `250–350 psi`, Koomey `<= 15 min` API 16D, SCSSV API 14B, API 6A `kpsi`).
+5. `artificial-lift-systems-specialist`: Sistemas ESP/BES, cable `MLE`, IEEE 43 (`F-T`, `DAR`, `PI`, decaimiento térmico), sensores `Phoenix/TERO`, capilares, Jet Pumps, PCP, Gas Lift (`TRO`) y varillas.
+6. `slickline-pce-specialist`: Cable sólido (`API 9A`), `F/N OD`, *pull tests* (`PUW/SW/SOW`), ángulo *hay pulley* y PCE unificado.
+7. `conveyance-pce-specialist`: E-Line, cañoneo (`WL/TCP`/`HERO`), registros (`PLT/CBL-VDL/USIT`) y Coiled Tubing (`CTU`).
+8. `rig-move-logistics-specialist`: Movilización (`R/D`, `R/M`, `R/U`), conciliación de cargas, pretensión de vientos (`API RP 4G`), tarifas y recibo de equipo.
+9. `hse-npt-compliance-auditor`: Clasificación `NPT` (`NPT-WTR/SAF/MEC/3P/WOO`), `CREW`, eficiencia operativa, `PJSM`, `JSA`, químicos e incidentes.
+10. `oilfield-translator-editor`: Conversión ES→EN técnico petrolero con diccionario maestro, 4 compuertas QA/QC y cero Spanglish (absorbe `iadc-translation-qaqc-auditor`).
 
 ---
 

@@ -14,7 +14,7 @@ import json
 import re
 from typing import Any, Dict, Optional
 
-from src.engine.disciplines import get_discipline_profile
+from src.engine.disciplines import build_playbook_block, get_discipline_profile
 from src.engine.llm_network import detect_provider, execute_llm_request, execute_groq_chat, execute_openrouter_chat
 from src.engine.learning_memory import (
     format_rules_for_prompt,
@@ -97,7 +97,7 @@ def _user_msg(
                 + "\n".join(lines)
                 + "\n\n"
             )
-    prof = get_discipline_profile(discipline)
+    playbooks = build_playbook_block(discipline, text, lang="es", limit=3)
     mode_note = (
         "MODO FRAGMENTO / NOTA AISLADA (sin horas ni encabezado obligatorio: mejora la redacción técnica y señala faltantes del párrafo).\n\n"
         if fragment_mode
@@ -110,8 +110,7 @@ def _user_msg(
     )
     return (
         f"Pozo / Contexto: {well_name}\n"
-        f"Disciplina principal detectada: {prof['label']}\n"
-        f"{prof['auditor_playbook']}\n\n"
+        f"{playbooks}\n\n"
         f"{mode_note}"
         f"{ctx_block}"
         f"{rules_block}"
