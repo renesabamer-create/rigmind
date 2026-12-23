@@ -148,6 +148,268 @@ def check_internal_consistency(text: str) -> List[Dict[str, Any]]:
     return out
 
 
+def check_esp_and_sensors(text: str, well_name: str = "") -> List[Dict[str, Any]]:
+    """
+    Validaciones deterministas para completamientos ESP, IEEE 43 y sensores Phoenix / TERO Assure:
+    - DAR (60s/30s) >= 1.4
+    - PI/IP (10m/1m) 2.0-4.0 (pierde validez si R_1min > 5 GΩ)
+    - Balance trifásico F-F (A-B, B-C, C-A) <= 3%
+    - CLP (Phoenix, mA) vs corriente de fuga Megger (µA)
+    - PIP vs PD durante RIH con bomba apagada (PD <= PIP)
+    - Hidrostática de referencia contra perfil de pozo (0.052 * ppg * TVD)
+    """
+    out: List[Dict[str, Any]] = []
+    if not text:
+        return out
+
+    # 1. DAR (60s/30s) >= 1.4
+    for m in re.finditer(r"\bdar\b\s*[:=]?\s*(\d+(?:\.\d+)?)", text, re.IGNORECASE):
+        dar = float(m.group(1))
+        if dar < 1.4:
+            line = text.count("\n", 0, m.start()) + 1
+            out.append(_finding(
+                "esp", "warning", "🟠 DAR BAJO (IEEE 43)",
+                f"DAR reportado = {dar:.2f} (< 1.40). Indica posible humedad o contaminación en el aislamiento.",
+                evidence_line=line, evidence_quote=_quote(text, m.start(), m.end(), 25),
+                standard="IEEE 43",
+                suggestion="Verificar humedad, limpieza de empalmes/MLE y repetir lectura tras estabilización.",
+                op="ESP",
+            ))
+
+    # 2. PI / IP (10m/1m)
+    r_1min_gohm: Optional[float] = None
+    m_r1 = re.search(r"r\s*1\s*min\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(g(?:ohm|Ω)|m(?:ohm|Ω))", text, re.IGNORECASE)
+    if m_r1:
+        val = float(m_r1.group(1))
+        r_1min_gohm = val if m_r1.group(2).lower().startswith("g") else val / 1000.0
+
+    for m in re.finditer(r"\b(?:pi|ip)\b\s*[:=]?\s*(\d+(?:\.\d+)?)", text, re.IGNORECASE):
+        # Evitar falsos positivos como "IP 68"
+        if re.search(r"\bip\s*6[5-8]\b", m.group(0), re.IGNORECASE):
+            continue
+        pi_val = float(m.group(1))
+        line = text.count("\n", 0, m.start()) + 1
+        if r_1min_gohm is not None and r_1min_gohm > 5.0:
+            out.append(_finding(
+                "esp", "info", "🔵 PI / IP REFERENCIAL (R1min > 5 GΩ)",
+                f"PI/IP = {pi_val:.2f} con R_1min = {r_1min_gohm:.2f} GΩ (> 5 GΩ). Bajo IEEE 43, el PI pierde validez diagnóstica en aislamientos tan altos.",
+                evidence_line=line, evidence_quote=_quote(text, m.start(), m.end(), 25),
+                standard="IEEE 43",
+                suggestion="Registrar PI como referencial y evaluar tendencia de aislamiento absoluto.",
+                op="ESP",
+            ))
+        elif 0.1 < pi_val < 2.0:
+            out.append(_finding(
+                "esp", "warning", "🟠 PI / IP BAJO (IEEE 43)",
+                f"PI/IP reportado = {pi_val:.2f} (rango bueno típico: 2.0–4.0).",
+                evidence_line=line, evidence_quote=_quote(text, m.start(), m.end(), 25),
+                standard="IEEE 43",
+                suggestion="Verificar condición dieléctrica del cable/motor y temperatura de prueba.",
+                op="ESP",
+            ))
+
+    # 3. Balance trifásico F-F (A-B, B-C, C-A)
+    ab = re.search(r"\ba\s*[-/]\s*b\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:ohm|Ω|ohms?)?", text, re.IGNORECASE)
+    bc = re.search(r"\bb\s*[-/]\s*c\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:ohm|Ω|ohms?)?", text, re.IGNORECASE)
+    ca = re.search(r"\bc\s*[-/]\s*a\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:ohm|Ω|ohms?)?", text, re.IGNORECASE)
+    if ab and bc and ca:
+        vals = [float(ab.group(1)), float(bc.group(1)), float(ca.group(1))]
+        avg = sum(vals) / 3.0
+        if avg > 0:
+            unbal = ((max(vals) - min(vals)) / avg) * 100.0
+            if unbal > 3.0:
+                out.append(_finding(
+                    "esp", "warning", "🟠 DESBALANCE FASE-FASE (F-F)",
+                    f"Lecturas F-F (A-B={vals[0]:g}, B-C={vals[1]:g}, C-A={vals[2]:g}) presentan desbalance de {unbal:.2f}% (> 3%).",
+                    standard="IEEE 43 / API RP 11S",
+                    suggestion="Revisar conexiones, empalme MLE, longitud del carrete conectado y repetir medición.",
+                    op="ESP",
+                ))
+
+    # 4. CLP (Phoenix) en µA en vez de mA
+    for m in re.finditer(r"\bclp\b[^.\n]{0,25}?(\d+(?:\.\d+)?)\s*(?:µa|ua|microamp)", text, re.IGNORECASE):
+        line = text.count("\n", 0, m.start()) + 1
+        out.append(_finding(
+            "esp", "warning", "⚠️ UNIDAD CLP VS FUGA MEGGER",
+            "CLP (Current Leakage Passive del sensor Phoenix) se reporta en mA; no debe confundirse con corriente de fuga Megger (µA).",
+            evidence_line=line, evidence_quote=_quote(text, m.start(), m.end(), 20),
+            standard="TERO Assure / Phoenix",
+            suggestion="Confirmar si el valor corresponde a CLP en mA o a corriente de fuga Megger en µA.",
+            op="ESP",
+        ))
+
+    # 5. PIP vs PD durante RIH (bomba apagada)
+    m_pip = re.search(r"\bpip\b\s*[:=]?\s*(\d+(?:\.\d+)?)\s*psi", text, re.IGNORECASE)
+    m_pd = re.search(r"\bpd\b\s*[:=]?\s*(\d+(?:\.\d+)?)\s*psi", text, re.IGNORECASE)
+    is_rih_ctx = bool(re.search(r"\b(rih|bajando|bajada)\b", text, re.IGNORECASE))
+    if m_pip and m_pd and is_rih_ctx:
+        pip_psi = float(m_pip.group(1))
+        pd_psi = float(m_pd.group(1))
+        if pd_psi > pip_psi + 15.0:
+            out.append(_finding(
+                "esp", "warning", "🟠 PD > PIP EN BAJADA (RIH)",
+                f"Durante RIH con bomba apagada se reporta PD = {pd_psi:g} psi > PIP = {pip_psi:g} psi. Revisar calibración o lectura de sensores.",
+                standard="TERO Assure / Phoenix",
+                suggestion="Validar contra presión hidrostática real (0.052 × ppg × TVD) y estado estático del pozo.",
+                op="ESP",
+            ))
+
+    # 6. Hidrostática de referencia desde el perfil del pozo si existe fluid_ppg y tvd
+    prof = load_well_profile(well_name) if well_name else None
+    if prof and m_pip:
+        ppg = prof.get("fluid_ppg")
+        tvd = prof.get("tvd")
+        if ppg and tvd:
+            hydro = 0.052 * float(ppg) * float(tvd)
+            pip_psi = float(m_pip.group(1))
+            if pip_psi < 30.0 and hydro > 300.0 and is_rih_ctx:
+                out.append(_finding(
+                    "esp", "warning", "🟠 PIP CERCANA A ATMOSFÉRICA",
+                    f"PIP = {pip_psi:g} psi parece muy baja frente a la hidrostática teórica (~{hydro:,.0f} psi para {ppg} ppg @ {tvd:,.0f} ft TVD).",
+                    standard=f"Perfil de pozo {well_name} (calc.)",
+                    suggestion="Confirmar que el sensor no esté en superficie o con comunicación perdida.",
+                    op="ESP",
+                ))
+
+    return out
+
+
+def check_terminology_and_structure(text: str) -> List[Dict[str, Any]]:
+    """
+    Detecta errores frecuentes de terminología y estructura QA/QC:
+    - Rating de cabezal/árbol/BOP/THS en klb en lugar de kpsi.
+    - Slickline 'longitud 1.75\"' que usualmente corresponde a F/N OD 1.750\".
+    - Líneas/párrafos largos duplicados.
+    - Saltos en numeración consecutiva de juntas (Joint #1 -> #3).
+    """
+    out: List[Dict[str, Any]] = []
+    if not text:
+        return out
+
+    # 1. Rating de presión en klb en vez de kpsi
+    rating_klb_rx = re.compile(
+        r"\b(bop|cabezal|wellhead|[aá]rbol|x-?tree|ths|preventor(?:a|es)?)\b[^.\n]{0,40}\b(\d+(?:\.\d+)?)\s*klbs?\b",
+        re.IGNORECASE,
+    )
+    for m in rating_klb_rx.finditer(text):
+        line = text.count("\n", 0, m.start()) + 1
+        out.append(_finding(
+            "bop", "warning", "⚠️ RATING EN KLB (DEBE SER KPSI)",
+            f"El rating de presión de {m.group(1)} aparece en «{m.group(2)} klb». La presión nominal siempre se expresa en psi o kpsi.",
+            evidence_line=line, evidence_quote=_quote(text, m.start(), m.end(), 20),
+            standard="API 6A / API 53",
+            suggestion=f"Cambiar «{m.group(2)} klb» por «{m.group(2)} kpsi» si corresponde a rating de presión.",
+        ))
+
+    # 2. Slickline: 'longitud 1.75"' -> F/N OD 1.750"
+    fn_rx = re.compile(r"\blongitud\s+(1\.(?:375|500|750|75|875|25))\s*(?:\"|in|pulg)", re.IGNORECASE)
+    if re.search(r"slickline|l[ií]nea\s+de\s+acero|\bsl\b|fishing\s*neck|cuello\s+de\s+pesca", text, re.IGNORECASE):
+        for m in fn_rx.finditer(text):
+            line = text.count("\n", 0, m.start()) + 1
+            out.append(_finding(
+                "slickline", "info", "🔵 VERIFICAR F/N OD VS LONGITUD",
+                f"En herramientas Slickline, «longitud {m.group(1)}\"» suele ser el diámetro externo del cuello de pesca (F/N OD), no la longitud total.",
+                evidence_line=line, evidence_quote=_quote(text, m.start(), m.end(), 20),
+                standard="API Spec 9A / IADC",
+                suggestion=f"Si corresponde al cuello de pesca, escribir «F/N OD {float(m.group(1)):.3f}\"».",
+                op="SLICKLINE",
+            ))
+
+    # 3. Líneas / párrafos duplicados
+    seen_lines: Dict[str, int] = {}
+    for idx, raw_line in enumerate(text.splitlines(), start=1):
+        norm_l = re.sub(r"\s+", " ", raw_line.strip().lower())
+        if len(norm_l) < 40:
+            continue
+        if norm_l in seen_lines:
+            out.append(_finding(
+                "style", "warning", "🟠 PÁRRAFO / LÍNEA DUPLICADA",
+                f"La línea {idx} repite exactamente el texto de la línea {seen_lines[norm_l]}.",
+                evidence_line=idx, evidence_quote=raw_line.strip()[:90],
+                suggestion="Eliminar el texto duplicado antes de emitir el reporte.",
+            ))
+        else:
+            seen_lines[norm_l] = idx
+
+    # 4. Saltos en numeración consecutiva de juntas (Joint #1 -> #3)
+    jt_nums = [int(m.group(1)) for m in re.finditer(r"\b(?:joint|junta)\s*#?\s*(\d{1,4})\b", text, re.IGNORECASE)]
+    for prev, curr in zip(jt_nums, jt_nums[1:]):
+        if curr > prev + 1 and curr - prev <= 20:
+            out.append(_finding(
+                "tally", "warning", "🟠 SALTO EN NUMERACIÓN DE JUNTAS",
+                f"Se detecta un salto en secuencia de juntas: #{prev} → #{curr}.",
+                standard="Control de tally / QA-QC",
+                suggestion=f"Verificar si falta registrar la(s) junta(s) entre #{prev} y #{curr}.",
+            ))
+            break
+
+    return out
+
+
+def check_event_stop_timestamps(events: List[Any]) -> List[Dict[str, Any]]:
+    """Detecta horas HH:MM citadas dentro del texto de un bloque que caen fuera de su rango From-To."""
+    out: List[Dict[str, Any]] = []
+    if not events:
+        return out
+
+    def _to_min(hhmm: str) -> Optional[int]:
+        m = re.match(r"^(\d{1,2}):(\d{2})$", (hhmm or "").strip())
+        if not m:
+            return None
+        h, mi = int(m.group(1)), int(m.group(2))
+        if h == 24 and mi == 0:
+            return 1440
+        if 0 <= h <= 23 and 0 <= mi <= 59:
+            return h * 60 + mi
+        return None
+
+    for ev in events:
+        s_min = _to_min(getattr(ev, "start", ""))
+        e_min = _to_min(getattr(ev, "end", ""))
+        if s_min is None or e_min is None or e_min <= s_min:
+            continue
+        ev_text = getattr(ev, "text", "") or ""
+        for m in re.finditer(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", ev_text):
+            # Ignorar si coincide con los extremos propios del bloque
+            ts = f"{int(m.group(1)):02d}:{m.group(2)}"
+            t_min = int(m.group(1)) * 60 + int(m.group(2))
+            if t_min < s_min - 1 or t_min > e_min + 1:
+                out.append(_finding(
+                    "chrono", "warning", "🟠 MARCA DE TIEMPO FUERA DEL BLOQUE",
+                    f"En el bloque {ev.start}–{ev.end} se cita la hora {ts}, que queda fuera de ese intervalo.",
+                    evidence_line=getattr(ev, "line_start", 0) + 1,
+                    evidence_quote=_quote(ev_text, m.start(), m.end(), 25),
+                    standard="Cronología IADC",
+                    suggestion="Ajustar el bloque From–To o corregir la hora citada dentro del evento.",
+                ))
+                break
+    return out
+
+
+def check_buoyancy_context(text: str, well_name: str = "") -> List[Dict[str, Any]]:
+    """Calcula el factor de flotación (BF = 1 - ppg/65.5) cuando se reporta densidad y hay viaje de tubería."""
+    out: List[Dict[str, Any]] = []
+    if not text or not re.search(r"\b(pooh|rih|puw|sow|viaje|tuber[ií]a)\b", text, re.IGNORECASE):
+        return out
+    ppg: Optional[float] = None
+    m_ppg = re.search(r"\b(\d{1,2}\.\d{1,2})\s*ppg\b", text, re.IGNORECASE)
+    if m_ppg:
+        ppg = float(m_ppg.group(1))
+    else:
+        prof = load_well_profile(well_name) if well_name else None
+        if prof and prof.get("fluid_ppg"):
+            ppg = float(prof["fluid_ppg"])
+    if ppg and 7.5 <= ppg <= 18.0:
+        bf = 1.0 - (ppg / 65.5)
+        out.append(_finding(
+            "tally", "info", "🔵 FACTOR DE FLOTACIÓN (CALC.)",
+            f"Para fluido de {ppg:.2f} ppg: BF = 1 - {ppg:.2f}/65.5 = {bf:.4f} (calc.).",
+            standard="Mecánica de sarta / QA-QC",
+            suggestion="Úselo para contrastar el peso boyante real (lb/ft × BF) frente a las lecturas PUW/SOW.",
+        ))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # 1. Correcciones deterministas (solo lo demostrable)
 # ---------------------------------------------------------------------------
@@ -959,6 +1221,9 @@ def run_audit(
         check_well_profile(corrected, effective_well) if not is_isolated_well else [],
         check_slickline(corrected),
         check_pull_test_weights(corrected),
+        check_esp_and_sensors(corrected, "" if is_isolated_well else effective_well),
+        check_terminology_and_structure(corrected),
+        check_buoyancy_context(corrected, "" if is_isolated_well else effective_well),
     ]
     for group in checks:
         findings.extend(group)
@@ -993,6 +1258,7 @@ def run_audit(
         period_fixed = parse_period(corrected, period_start, period_end)
         base = period_fixed if period_fixed.events else period
         findings.extend(check_block_depth_continuity(base.events))
+        findings.extend(check_event_stop_timestamps(base.events))
         events_for_completeness = [{
             "id": e.idx, "from": e.start, "to": e.end, "text": e.text, "line": e.line_start + 1,
         } for e in base.events]

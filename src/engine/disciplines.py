@@ -84,6 +84,7 @@ DISCIPLINES: Dict[str, Dict[str, Any]] = {
         "auditor_playbook": (
             "Especialidad TUBULARES, BHA Y TALLY (API Spec 5CT / IADC):\n"
             "- Exige descripción del tubular (OD, peso lb/ft, grado, rosca), BHA, intervalo (desde ft hasta ft), avance de juntas (cur/tot y %), velocidad (jts/h o ft/h) y pesos PUW/SOW/ROTW/arrastre (klb).\n"
+            "- Para tubería con inspección EMI: registrar conteo acumulado (Class II + Repairable + Mechanical Damage), 3 mediciones de diámetro de cable, Twin Stop y Crown-O-Matic.\n"
             "- Verifica que los cálculos cur/tot vs % y los pesos en klb (no '68000 klb') sean coherentes."
         ),
         "translator_glossary": (
@@ -106,14 +107,18 @@ DISCIPLINES: Dict[str, Dict[str, Any]] = {
         "label": "Levantamiento Artificial (ESP / PCP / Gas Lift / Varillas)",
         "agent": "esp",
         "auditor_playbook": (
-            "Especialidad LEVANTAMIENTO ARTIFICIAL (API RP 11S / 11B):\n"
-            "- Para ESP: verificar aislamiento Megger (Mohm/Gohm fase-fase FF y fase-tierra FT), empalme MLE, superbandas/protectores y cota de bomba/Y-tool.\n"
+            "Especialidad LEVANTAMIENTO ARTIFICIAL (API RP 11S / 11B / IEEE 43):\n"
+            "- Para ESP: verificar aislamiento Megger (MΩ/GΩ fase-fase FF y fase-tierra FT), DAR (60s/30s >= 1.4), PI/IP (10m/1m 2.0-4.0; pierde validez si R_1min > 5 GΩ), resistencia trifásica F-F (A-B/B-C/C-A, balance <= 2-3%) y longitud real del carrete conectado.\n"
+            "- Para sensores Phoenix / TERO Assure: no confundir CLP (mA, pasivo del sensor) con corriente de fuga Megger (µA). Validar PIP y PD contra hidrostática real (0.052 x ppg x TVD); con bomba apagada durante RIH debe cumplirse PD < PIP.\n"
+            "- Secuencia de válvulas y capilares: diferenciar Drain/Bleeder Valve (pin de cizallamiento), Check Valve y Standing Valve en perfil F/R/X. Si bajan líneas capilares, exigir prueba de presión/continuidad, fluido de llenado y conteo acumulado de protectores OC (over-coupling) + MJ (mid-joint).\n"
             "- Para Gas Lift: mandriles SPM, profundidad, tipo de válvula (IPO/orificio/dummy) y herramienta kickover.\n"
             "- Para Varillas/PCP: grado, OD, longitud, espaciamiento y torque/RPM."
         ),
         "translator_glossary": (
             "Artificial lift IADC terms: Electrical Submersible Pump (ESP), Motor Lead Extension (MLE), Megger test phase-to-phase (FF) / phase-to-ground (FT), "
-            "superbands, Y-tool, Side Pocket Mandrel (SPM), Gas Lift Valve (GLV), kickover tool, sucker rod string, PCP."
+            "DAR (60s/30s), PI (10m/1m), CLP (Current Leakage Passive, mA), PIP/PD (psi), TI/TM (°C), VBX (g), "
+            "ESP cable sheave, cross-coupling cable protector fit test, superbands, capillary lines, drain/bleeder valve, check valve, standing valve, "
+            "Y-tool, Side Pocket Mandrel (SPM), Gas Lift Valve (GLV), kickover tool, sucker rod string, PCP."
         ),
     },
     "FISHING": {

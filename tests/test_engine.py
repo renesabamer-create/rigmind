@@ -461,4 +461,48 @@ def test_pull_test_series_slope_sow_dip_and_gross_speed():
     assert any("CAÍDA PUNTUAL DE SOW" in f["badge"] for f in pt_c)
 
 
+def test_v2_esp_sensors_and_terminology_checks():
+    from src.engine.auditor import (
+        check_buoyancy_context,
+        check_esp_and_sensors,
+        check_event_stop_timestamps,
+        check_terminology_and_structure,
+    )
+    from src.engine.period import parse_period
+
+    esp_txt = (
+        "RIH completamiento ESP con sensor Phoenix. DAR: 1.22, R1min: 6.5 GOhm, PI: 1.5. "
+        "F-F A-B: 1.50 Ohm, B-C: 1.52 Ohm, C-A: 1.65 Ohm. CLP: 120 uA. "
+        "PIP 1200 psi, PD 1350 psi."
+    )
+    f_esp = check_esp_and_sensors(esp_txt)
+    badges = [f["badge"] for f in f_esp]
+    assert any("DAR BAJO" in b for b in badges)
+    assert any("PI / IP REFERENCIAL" in b for b in badges)
+    assert any("DESBALANCE FASE-FASE" in b for b in badges)
+    assert any("CLP" in b for b in badges)
+    assert any("PD > PIP" in b for b in badges)
+
+    term_txt = (
+        "Prueba de cabezal 5 klb x 15 min.\n"
+        "Slickline con herramienta longitud 1.75\" en sarta.\n"
+        "Se corrió Joint #1 y luego se instaló Joint #3 en el pozo.\n"
+        "Continuó bajando tubería 3-1/2\" 9.3 lb/ft N-80 sin novedad hasta 4500 ft MD.\n"
+        "Continuó bajando tubería 3-1/2\" 9.3 lb/ft N-80 sin novedad hasta 4500 ft MD."
+    )
+    f_term = check_terminology_and_structure(term_txt)
+    t_badges = [f["badge"] for f in f_term]
+    assert any("KPSI" in b for b in t_badges)
+    assert any("F/N OD" in b for b in t_badges)
+    assert any("SALTO EN NUMERACIÓN" in b for b in t_badges)
+    assert any("DUPLICADA" in b for b in t_badges)
+
+    rep = parse_period("15:00 - 18:00: Parada operativa registrada a las 18:10 por ajuste de cable.", "15:00", "18:00")
+    f_ts = check_event_stop_timestamps(rep.events)
+    assert any("FUERA DEL BLOQUE" in f["badge"] for f in f_ts)
+
+    f_bf = check_buoyancy_context("RIH tubería con fluido KCl 8.40 ppg.", "")
+    assert any("FLOTACIÓN" in f["badge"] and "0.8718" in f["message"] for f in f_bf)
+
+
 
