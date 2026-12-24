@@ -1401,7 +1401,7 @@ async function retranslateActiveParagraph() {
   }
 
   const well = ($('wellNameInput') || {}).value.trim() || 'Yopo-1';
-  const style = ($('translationStyleSelect') || {}).value || 'iadc';
+  const style = ($('translationStyleSelect') || {}).value || 'openwells';
   const disc = ($('disciplineSelect') || {}).value ||
     (window.latestAuditData && window.latestAuditData.detected_discipline && window.latestAuditData.detected_discipline.code) || null;
 
@@ -2348,7 +2348,7 @@ async function runStage2Translate() {
   if (btn) { btn.disabled = true; btn.classList.remove('btn-pulse'); btn.innerText = '⏳ Traduciendo...'; }
   out.value = '⏳ Traduciendo con el proveedor seleccionado...';
 
-  const style = ($('translationStyleSelect') || {}).value || 'iadc';
+  const style = ($('translationStyleSelect') || {}).value || 'openwells';
   const disc = (($('disciplineSelect') || {}).value) ||
     (window.latestAuditData && window.latestAuditData.detected_discipline && window.latestAuditData.detected_discipline.code) || null;
 
@@ -3435,7 +3435,7 @@ function _newEmptyTab(patch) {
     periodEnd: '24:00',
     auditMode: 'auto',
     disciplineOverride: '',
-    translationStyle: 'iadc',
+    translationStyle: 'openwells',
     rawText: '',
     polishedText: '',
     englishText: '',
@@ -3609,7 +3609,7 @@ function captureActiveTabState() {
   tab.periodEnd = ($('periodEndInput') || {}).value || '24:00';
   tab.auditMode = ($('auditModeSelect') || {}).value || 'auto';
   tab.disciplineOverride = ($('disciplineSelect') || {}).value || '';
-  tab.translationStyle = ($('translationStyleSelect') || {}).value || 'iadc';
+  tab.translationStyle = ($('translationStyleSelect') || {}).value || 'openwells';
   tab.rawText = ($('rawTextInput') || {}).value || '';
   tab.polishedText = ($('polishedTextInput') || {}).value || '';
   tab.englishText = ($('englishOutputBox') || {}).value || '';

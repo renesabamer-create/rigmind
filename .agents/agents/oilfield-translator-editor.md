@@ -37,6 +37,7 @@ Your mission: deliver **100% rigorous, concise, past-tense IADC/SPE oilfield Eng
 | `electromagnetic die` / `dado electromagnético` | **`wellhead EMI scan`** |
 | `se quebraron X dobles` | **`B/O & L/D X doubles`** (Break Out & Lay Down) |
 | `tower` (for tubing rack in rig) | **`derrick`** |
+| `parada` (2-3 connected joints in derrick) | **`stand` / `std`** (NEVER `"stop"`; only `parada de seguridad` = `safety stand-down`) |
 | `guide wheel` (for ESP cable) | **`ESP cable sheave`** |
 | `Over Coupling protector tests` | **`cross-coupling cable protector fit test`** |
 | `klb` on wellhead / tree / BOP rating | **`kpsi`** (e.g., `11" 5 kpsi`, NEVER `5 klb`) |

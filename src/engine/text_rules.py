@@ -68,8 +68,37 @@ GLOSSARY: List[Tuple[str, str]] = [
     ("tubería seca", "dry string"),
     ("a rack", "to pipe racks"),
     ("quebrando", "breaking out"),
-    ("sencillos", "singles"),
-    ("paradas", "stands"),
+    ("sencillos", "singles (sgls)"),
+    ("parada de seguridad", "safety stand-down"),
+    ("parada operativa", "operational shutdown"),
+    ("parada por clima", "weather shutdown (NPT-WTR)"),
+    ("paradas", "stands (stds)"),
+    ("parada", "stand (std)"),
+    ("dobles", "doubles (dbls)"),
+    ("tubo corto", "pup joint (pup)"),
+    ("reducción", "crossover (XO)"),
+    ("rosca 8 hilos", "8RD"),
+    ("ancla de enganche", "latch anchor (WLA)"),
+    ("subestructura", "substructure (sub)"),
+    ("cabeza de descarga", "discharge head (disch head)"),
+    ("centralizador", "centralizer (cent)"),
+    ("etapas", "stages (stg)"),
+    ("inferior", "lower (Lwr)"),
+    ("superior", "upper (Upr)"),
+    ("cable de potencia", "power cable (cbl)"),
+    ("conector de motor", "pothead"),
+    ("válvula de pie", "standing valve (SV)"),
+    ("carrete cabezal", "tubing head spool (THS)"),
+    ("válvula hidráulica de choque", "hydraulic choke valve (HCR)"),
+    ("válvula de seguridad de tubería", "TIW safety valve"),
+    ("base de cemento", "bottom of cement (BOC)"),
+    ("tapón puente de hierro fundido", "cast iron bridge plug (CIBP)"),
+    ("longitud", "length (Len)"),
+    ("acumulado", "cumulative (cum)"),
+    ("restante", "remaining (rem)"),
+    ("dañado", "damaged (dmg)"),
+    ("cada uno", "each (ea)"),
+    ("promedio", "average (avg)"),
     ("avance", "progress"),
     ("juntas", "joints (jts)"),
     ("empacadura", "packer"),
@@ -259,15 +288,46 @@ UNIT_ALIASES = {
     "sx": "sx", "sacos": "sx",
     "gal": "gal",
     "°f": "°F", "°c": "°C",
+    "f": "°F", "c": "°C",
+    "gohm": "GΩ", "gω": "GΩ",
+    "mohm": "MΩ", "mω": "MΩ",
+    "ohm": "Ω", "ω": "Ω",
+    "ua": "µA", "µa": "µA",
     "%": "%",
 }
 
 NUMBER_UNIT_RE = re.compile(
     r"(?<![\w/])(\d+(?:[.,]\d+)?)\s*"
     r"(lb/ft|klbs?|bbls?|bpm|ppg|psi|ft|pies|mins?|minutos|hrs?|horas?|"
-    r"jtas?|juntas|jts?|sx|sacos|gal|°f|°c|%|m|mts|lbs?|h)\b",
+    r"jtas?|juntas|jts?|sx|sacos|gal|°f|°c|gohms?|mohms?|ohms?|gω|mω|ω|µa|ua|"
+    r"(?<=[\d\s])(?:f|c)\b|%|m|mts|lbs?|#|h)\b",
     re.IGNORECASE,
 )
+
+
+def to_openwells_ascii(text: str) -> str:
+    """Convierte Unicode tipográfico/técnico a ASCII puro seguro para OpenWells."""
+    out = text or ""
+    if not out:
+        return out
+    replacements = [
+        ("½", "-1/2"), ("¼", "-1/4"), ("¾", "-3/4"),
+        ("⅛", "-1/8"), ("⅜", "-3/8"), ("⅝", "-5/8"), ("⅞", "-7/8"),
+        ("“", '"'), ("”", '"'), ("″", '"'), ("‘", "'"), ("’", "'"),
+        ("—", "-"), ("–", "-"), ("−", "-"),
+        ("GΩ", "GOhm"), ("MΩ", "MOhm"), ("Ω", "Ohm"),
+        ("µA", "uA"), ("μA", "uA"),
+        ("°C", " C"), ("°F", " F"), ("ºC", " C"), ("ºF", " F"),
+        ("°", " deg "), ("×", "x"), ("→", "->"),
+        (" ", " "),
+    ]
+    for old, new in replacements:
+        out = out.replace(old, new)
+    # Compacta espacios dobles creados por reemplazos de grados (ej. "40  C" -> "40 C")
+    out = re.sub(r"(\d)\s{2,}(C|F|deg)\b", r"\1 \2", out)
+    # Limpia dobles guiones en fracciones tipo "3--1/2"
+    out = re.sub(r"(\d)--(\d/\d)", r"\1-\2", out)
+    return out
 
 
 def extract_number_units(text: str) -> List[Tuple[str, str]]:
@@ -372,6 +432,8 @@ PROHIBITED_EN_TERMS: List[Tuple[str, str]] = [
     (r"\bguide\s+wheel\b", "ESP cable sheave"),
     (r"\b(?:torque|torqued)\b[^.\n]{0,30}\bguy\s+wires?\b", "pretensioned guy wires (lb/klb, API RP 4G)"),
     (r"\bguy\s+wires?\b[^.\n]{0,30}\b(?:torque|torqued)\b", "pretensioned guy wires (lb/klb, API RP 4G)"),
+    (r"\b(?:tero|megger)\s+stop\s*#?\s*\d+\b", "stand (std) — 'parada' = tubular stand, NOT 'stop'"),
+    (r"\bat\s+stop\s*#?\s*\d+\b", "at stand (std) — 'parada' = tubular stand, NOT 'stop'"),
 ]
 
 

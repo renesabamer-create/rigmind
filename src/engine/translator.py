@@ -19,6 +19,7 @@ from src.engine.text_rules import (
     extract_number_units,
     normalize_field_contractions,
     spanish_residue,
+    to_openwells_ascii,
 )
 
 # ==============================================================================
@@ -32,7 +33,7 @@ ELITE_IADC_SYSTEM_PROMPT = """You are a Senior Petroleum Engineer and IADC/SPE t
 MANDATORY DIRECTIVES:
 1. ZERO OMISSION: translate EVERY sentence, clause, number, unit, depth, pressure, volume, time and action. Never summarize, shorten or drop an operation. If one entry has several actions, every action must appear in English.
 2. OUTPUT ONLY THE TRANSLATED TEXT: no greetings, no commentary, no bullet options.
-3. ZERO SPANGLISH: every Spanish word, verb and preposition must become natural petroleum engineering English. Never output "toma of alimentos", "corte of cable", "conexiones of lineas", "bajo tension", "circulo pildora".
+3. ZERO SPANGLISH: every Spanish word, verb and preposition must become natural petroleum engineering English. Never output "toma of alimentos", "corte of cable", "conexiones of lineas", "bajo tension", "circulo pildora". IMPORTANT: Spanish "parada" (2 or 3 connected joints racked vertically in the derrick) MUST be translated as "stand" ("std"), NEVER "stop" (only "parada de seguridad" = "safety stand-down", "parada operativa" = "operational shutdown").
 4. STANDARD IADC ACRONYMS: POOH (Pulled Out Of Hole), RIH (Ran In Hole), M/U (Made Up), B/O (Broke Out), L/D (Laid Down), N/U (Nippled Up), N/D (Nippled Down), R/U (Rigged Up), R/D (Rigged Down), R/M (Rig Move), WOC (Waiting On Cement), HMBP (Hydro-Mechanical Bridge Plug), PJSM (Pre-Job Safety Meeting), PUW (Pick-Up Weight), SOW (Slack-Off Weight), ROTW (Rotating Weight).
 5. TERMINOLOGY: use the glossary below exactly; do not invent synonyms for standardized terms.
 6. PRESERVE NUMBERS, 24-HR TIMELINES, AND NORMALIZE DATES: keep every 24-hour HH:MM range (NEVER convert to AM/PM), convert "h" or "horas" after a time (e.g., "14:30 h") to "hrs" ("14:30 hrs"), and keep every psi, bbl, bpm, ppg, klb, ft, lb/ft, jts, %, °F and min without converting units. Normalize all dates to unambiguous international IADC DD-MMM-YYYY English format (e.g., "24/11/2026" -> "24-Nov-2026", "04 de mayo de 2026" -> "04-May-2026", "24-Dic-2026" -> "24-Dec-2026", "05-Ene-2026" -> "05-Jan-2026"). Never output ambiguous MM/DD/YYYY or DD/MM/YYYY numeric dates.
@@ -634,11 +635,28 @@ def detect_llm_provider(api_key: str, requested_provider: str = "auto") -> str:
     return detect_provider(api_key, requested="auto")
 
 
+OPENWELLS_STYLE_NOTE = (
+    "OUTPUT STYLE: ULTRA-CONCISE IADC / OpenWells TELEGRAPHIC (40-65% shorter, ZERO data loss).\n"
+    "Rules:\n"
+    "1. Start every entry with a past-tense action verb/acronym (RIH, POOH, M/U, B/O, L/D, N/U, N/D, R/U, R/D, Tested, Fwd circ, Held PJSM, Tagged). Drop fillers ('Performed', 'Conducted', 'The crew').\n"
+    "2. Replace 'from X to Y' with hyphen ranges: '4,252-71 ft MD', '1,113.05-2,534.92 ft MD'.\n"
+    "3. Group repeated hardware/tests using '2x' or '/': '2x 540 LSBPB seals', 'CHK/BLDR valves', '300/3,000 psi x 10 min ea'.\n"
+    "4. Connectors: w/, w/o, &, @, x, #, ~, /. Use PURE ASCII only: 3-1/2\", Ohm, GOhm, MOhm, uA, C/F, '-'.\n"
+    "5. Abbreviations: tbg, csg, jt/jts, std/stds, sgl/sgls, dbl/dbls, pup, XO, disch, cent, stg, cbl, cap, CHK, BLDR, SV, SL, WL, CTU, PCE, F/N, Len, cum, rem, tot, ea, avg, dmg, calc. CRITICAL: Spanish 'parada' (tubing connected and racked in derrick) = 'stand' ('std'), NEVER 'stop' (only 'parada de seguridad' = 'safety stand-down'). Keep PUW/SW/SOW (NEVER SWU/SWD), kpsi for BOP/tree (NEVER klb), Fwd circ (NEVER direct circulation), 24:00 (NEVER 0:00 at day close), and mark missing data as [TBC: item].\n"
+    "Examples (style only — NEVER copy names/numbers):\n"
+    "- N/D 11\" 5 kpsi tree, N/U BOP stack & tested 300/3,000 psi x 10 min ea (Barton chart OK).\n"
+    "- POOH 3-1/2\" 9.3# N-80 tbg w/ EMI 4,252-71 ft (386/387 jts, 99%) & L/D anchor latch BHA OK.\n"
+    "- R/U 0.125\" IPS SL & M/U BHA #1 (7.25\" cutter, 27.74 ft, 180 lb; 18.5 twists OK).\n"
+    "- Integrity-tested CHK valve @ 350 & 1,000 psi x 10 min ea, OK.\n"
+    "- Set HMBP @ 5,600 ft MD w/ 3,200 psi; released w/ 12 RH turns & tested 1,000 psi x 15 min (Barton OK)."
+)
+
+
 def _translation_user_prompt(
     text: str,
     well_name: str,
     discipline: Optional[str] = None,
-    style: str = "iadc",
+    style: str = "openwells",
 ) -> str:
     rules = select_relevant_rules(text, discipline=discipline, well=well_name, limit=8)
     rules_block = format_rules_for_prompt(rules, lang="en")
@@ -659,13 +677,18 @@ def _translation_user_prompt(
                 + "\n\n"
             )
     focus = build_playbook_block(discipline, text, lang="en", limit=3)
-    style_note = (
-        "OUTPUT STYLE: Clear technical SPE narrative sentences preserving standard oilfield acronyms and exact measurements. "
-        "Expand shorthand like Qiny/Piny/Long/arriba-neutro-abajo into clear terms (injection rate (Qinj), injection pressure (Pinj), length, pick-up weight / neutral string weight / slack-off weight)."
-        if style == "narrative"
-        else "OUTPUT STYLE: Concise IADC/OpenWells telegraphic DOR style (e.g., RIH w/, @, M/U, B/O, L/D, POOH, w/ 0 psi bleed-off). "
-             "Convert informal Spanish shorthand to compact standard SPE/IADC acronyms: Qiny->Qinj, Piny->Pinj, Pcab->THP, Pan->CHP, Pfon->BHP, Long->L, Prof->MD, arriba/neutro/abajo->PUW/SW/SOW."
-    )
+    if style == "narrative":
+        style_note = (
+            "OUTPUT STYLE: Clear technical SPE narrative sentences preserving standard oilfield acronyms and exact measurements. "
+            "Expand shorthand like Qiny/Piny/Long/arriba-neutro-abajo into clear terms (injection rate (Qinj), injection pressure (Pinj), length, pick-up weight / neutral string weight / slack-off weight)."
+        )
+    elif style == "iadc":
+        style_note = (
+            "OUTPUT STYLE: Concise IADC/OpenWells telegraphic DOR style (e.g., RIH w/, @, M/U, B/O, L/D, POOH, w/ 0 psi bleed-off). "
+            "Convert informal Spanish shorthand to compact standard SPE/IADC acronyms: Qiny->Qinj, Piny->Pinj, Pcab->THP, Pan->CHP, Pfon->BHP, Long->L, Prof->MD, arriba/neutro/abajo->PUW/SW/SOW."
+        )
+    else:
+        style_note = OPENWELLS_STYLE_NOTE
     return (
         f"{focus}\n"
         f"{style_note}\n\n"
@@ -675,7 +698,7 @@ def _translation_user_prompt(
 
 
 def call_deepseek_translation(text: str, api_key: str, well_name: str = "Well", model: str = "deepseek-chat",
-                              discipline: Optional[str] = None, style: str = "iadc") -> str:
+                              discipline: Optional[str] = None, style: str = "openwells") -> str:
     """
     Translates using DeepSeek (DeepSeek-V3 / deepseek-chat).
     OpenAI-compatible endpoint, high intelligence, extremely cost-effective (~$0.14/1M tokens).
@@ -702,7 +725,7 @@ def call_deepseek_translation(text: str, api_key: str, well_name: str = "Well", 
 
 
 def call_openai_translation(text: str, api_key: str, well_name: str = "Well", model: str = "gpt-4o-mini",
-                            discipline: Optional[str] = None, style: str = "iadc") -> str:
+                            discipline: Optional[str] = None, style: str = "openwells") -> str:
     """
     Translates using OpenAI (GPT-4o-mini or GPT-4o) with strict 1:1 zero-omission directives.
     Ultra-reliable, 99.99% uptime, zero 503 errors.
@@ -729,7 +752,7 @@ def call_openai_translation(text: str, api_key: str, well_name: str = "Well", mo
 
 
 def call_groq_translation(text: str, api_key: str, well_name: str = "Well", model: str = "llama-3.3-70b-versatile",
-                          discipline: Optional[str] = None, style: str = "iadc") -> str:
+                          discipline: Optional[str] = None, style: str = "openwells") -> str:
     """
     Translates using Groq with automatic model fallback if the default model is not enabled on the key.
     """
@@ -750,7 +773,7 @@ def call_groq_translation(text: str, api_key: str, well_name: str = "Well", mode
 
 
 def call_anthropic_translation(text: str, api_key: str, well_name: str = "Well", model: str = "claude-3-5-haiku-20241022",
-                               discipline: Optional[str] = None, style: str = "iadc") -> str:
+                               discipline: Optional[str] = None, style: str = "openwells") -> str:
     """
     Translates using Anthropic Claude (Claude 3.5 Haiku / Sonnet).
     Industry benchmark for nuanced technical writing and zero hallucination.
@@ -779,7 +802,7 @@ def call_anthropic_translation(text: str, api_key: str, well_name: str = "Well",
 
 
 def call_gemini_translation(text: str, api_key: str, well_name: str = "Well",
-                            discipline: Optional[str] = None, style: str = "iadc") -> Tuple[str, str]:
+                            discipline: Optional[str] = None, style: str = "openwells") -> Tuple[str, str]:
     """Gemini con dos modelos reales, error explícito por modelo y SSL del módulo de red."""
     errors: List[str] = []
     prompt = _translation_user_prompt(text, well_name, discipline=discipline, style=style)
@@ -810,7 +833,7 @@ def call_gemini_translation(text: str, api_key: str, well_name: str = "Well",
 # ==============================================================================
 
 def call_openrouter_translation(text: str, api_key: str, well_name: str = "Well", model: str = "deepseek/deepseek-chat",
-                                discipline: Optional[str] = None, style: str = "iadc") -> Tuple[str, str]:
+                                discipline: Optional[str] = None, style: str = "openwells") -> Tuple[str, str]:
     """Translates using OpenRouter with automatic fallback to openrouter/free."""
     payload = {
         "model": model,
@@ -845,7 +868,7 @@ def translate_to_iadc_english(
     well_name: str = "Well",
     force_offline: bool = False,
     discipline: Optional[str] = None,
-    style: str = "iadc",
+    style: str = "openwells",
 ) -> Tuple[str, str, Dict[str, Any]]:
     """
     Traduce a inglés IADC. Si hay clave, usa el proveedor elegido y NUNCA
@@ -881,6 +904,8 @@ def translate_to_iadc_english(
                 raise RuntimeError(f"Proveedor no soportado: {selected}")
             en_mode = "en_narrative" if style == "narrative" else "en_iadc"
             translated = _space_event_paragraphs_en(normalize_dates_and_times_en(normalize_field_contractions(translated, mode=en_mode)))
+            if style == "openwells":
+                translated = to_openwells_ascii(translated)
             return translated, label, audit_translation_qaqc(translated, spanish_text)
         except Exception as e:
             err = str(e)[:220]
@@ -891,6 +916,8 @@ def translate_to_iadc_english(
             )
             en_mode = "en_narrative" if style == "narrative" else "en_iadc"
             draft = _space_event_paragraphs_en(normalize_dates_and_times_en(normalize_field_contractions(offline_standardized_translation(spanish_text), mode=en_mode)))
+            if style == "openwells":
+                draft = to_openwells_ascii(draft)
             qaqc = audit_translation_qaqc(draft, spanish_text)
             qaqc["findings"].insert(0, {
                 "agent": "translation-qaqc", "severity": "critical",
@@ -910,6 +937,8 @@ def translate_to_iadc_english(
     )
     en_mode = "en_narrative" if style == "narrative" else "en_iadc"
     draft = _space_event_paragraphs_en(normalize_dates_and_times_en(normalize_field_contractions(offline_standardized_translation(spanish_text), mode=en_mode)))
+    if style == "openwells":
+        draft = to_openwells_ascii(draft)
     qaqc = audit_translation_qaqc(draft, spanish_text)
     qaqc["findings"].insert(0, {
         "agent": "translation-qaqc", "severity": "warning",

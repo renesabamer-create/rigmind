@@ -651,5 +651,47 @@ def test_v3_prohibited_en_terms_detected():
     assert any("forward circulation" in f["message"] for f in res["findings"])
 
 
+def test_openwells_ascii_and_default_telegraphic_style():
+    from src.engine.text_rules import extract_number_units, to_openwells_ascii
+    from src.engine.translator import _translation_user_prompt
+
+    raw = 'TBG 3½” — 1.9 GΩ, 3.68 Ω, 120 µA @ 40 °C / 104 °F → OK'
+    clean = to_openwells_ascii(raw)
+    assert '3-1/2"' in clean
+    assert "GOhm" in clean and "Ohm" in clean and "uA" in clean
+    assert "40 C" in clean and "104 F" in clean
+    assert "—" not in clean and "°" not in clean and "½" not in clean and "Ω" not in clean
+
+    es_units = extract_number_units("1.9 GΩ, 3.68 Ω, 120 µA, 40 °C, 104 °F")
+    en_units = extract_number_units("1.9 GOhm, 3.68 Ohm, 120 uA, 40 C, 104 F")
+    assert es_units == en_units
+
+    prompt = _translation_user_prompt("Probó BOP en baja 300 psi x 5 min.", "Well-X")
+    assert "OPENWELLS" in prompt.upper() and "TELEGRAPHIC" in prompt.upper()
+    for leaked in ("Independence", "Meridian", "Sabana ALS", "SLB"):
+        assert leaked not in prompt
+
+
+def test_parada_translates_to_stand_not_stop_and_not_npt():
+    from src.engine.text_rules import GLOSSARY
+
+    # "parada 38" NO debe clasificarse como NPT
+    assert "NPT" not in detect_ops("Medidas eléctricas en parada 38 (@2,535 ft).")
+    # "parada de seguridad" SÍ debe clasificarse como NPT
+    assert "NPT" in detect_ops("Se realizó parada de seguridad por tormenta.")
+
+    # Glosario singular y plural
+    g = dict(GLOSSARY)
+    assert "stand" in g.get("parada", "").lower()
+    assert "stand" in g.get("paradas", "").lower()
+
+    # QA/QC marca "Tero Stop 38" como término no estándar
+    res = audit_translation_qaqc("Tero Stop 38 (@2,535 ft): FT 1.9 GOhm.", "Medidas Tero en parada 38 (@2,535 ft): FT 1.9 GOhm.")
+    assert any("NO ESTÁNDAR" in f["badge"] for f in res["findings"])
+    assert any("stand" in f["message"].lower() for f in res["findings"])
+
+
+
+
 
 

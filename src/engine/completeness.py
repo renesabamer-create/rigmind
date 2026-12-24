@@ -328,7 +328,8 @@ OPS: Dict[str, Dict[str, Any]] = {
     },
     "NPT": {
         "label": "Tiempo no productivo (NPT)",
-        "detect": [r"\bnpt\b", r"tormenta", r"suspendi[oó]", r"stand\s*by", r"lluvia", r"parada"],
+        "detect": [r"\bnpt\b", r"tormenta", r"suspendi[oó]", r"stand\s*by", r"lluvia",
+                   r"parada\s+(?:de\s+seguridad|operativa|de\s+equipo|por\s+(?:clima|tormenta|falla|lluvia|viento))"],
         "fields": [
             {"key": "causa", "label": "Causa clasificada (clima/mecánica/espera/seguridad)", "short": "causa", "priority": "requerido",
              "any": [r"clima", r"tormenta", r"mec[aá]nic", r"espera", r"seguridad", r"stand\s*by"],

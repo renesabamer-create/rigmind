@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from typing import Optional
+from typing import Any, Optional
 
 from src.engine.auditor import PROFILES_FILE, load_well_profile, run_audit
 from src.engine.disciplines import list_selectable_disciplines
@@ -125,7 +125,7 @@ class TranslateRequest(BaseModel):
     api_key: Optional[str] = None
     provider: Optional[str] = "auto"
     discipline: Optional[str] = None
-    style: Optional[str] = "iadc"
+    style: Optional[str] = "openwells"
 
 class VerifyTranslationRequest(BaseModel):
     english_text: str
@@ -363,7 +363,7 @@ async def api_translate(req: TranslateRequest):
         text, api_key=effective_key, provider=req.provider or "auto",
         well_name=req.well_name or "Well",
         discipline=req.discipline or None,
-        style=req.style or "iadc",
+        style=req.style or "openwells",
     )
     return {
         "english_iadc": english_translation,
@@ -895,6 +895,7 @@ async def index():
                 <div class="card-title"><button type="button" class="btn-collapse-box" onclick="toggleBoxCollapse('box4Card', event)" title="Colapsar / expandir Caja 4"><svg class="ui-ico"><use href="#i-chevron-l"/></svg></button><svg class="ui-ico"><use href="#i-globe"/></svg> CAJA 4: Traducción a inglés</div>
                 <div style="display:flex; gap:4px; flex-wrap:wrap; align-items:center;">
                     <select id="translationStyleSelect" class="meta-input" style="padding:3px 6px; font-size:0.71rem;" title="Estilo de salida en inglés técnico">
+                        <option value="openwells" selected>🗜️ Telegráfico (OpenWells)</option>
                         <option value="iadc">⚡ IADC</option>
                         <option value="narrative">📄 Narrativo</option>
                     </select>
